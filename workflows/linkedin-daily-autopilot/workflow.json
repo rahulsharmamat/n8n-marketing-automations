@@ -1,0 +1,1357 @@
+{
+  "name": "LinkedIn Daily Autopilot",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0,30 3-14 * * *"
+            }
+          ]
+        }
+      },
+      "id": "408612bd-a3e0-480c-a45d-7f202f6c297d",
+      "name": "Publishing Clock",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        -240,
+        304
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "fileFolder",
+        "searchMethod": "query",
+        "queryString": "name = 'linkedin-schedule.json'",
+        "limit": 1,
+        "filter": {
+          "folderId": {
+            "__rl": true,
+            "cachedResultName": "LinkedIn",
+            "mode": "id",
+            "value": "YOUR_DRIVE_FOLDER_ID"
+          },
+          "whatToSearch": "files",
+          "includeTrashed": false
+        },
+        "options": {}
+      },
+      "id": "95a3b45e-9aed-416e-a94b-2fb18c65cf2a",
+      "name": "Find Week Schedule",
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [
+        -16,
+        304
+      ],
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "",
+          "name": "Google Drive account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "download",
+        "fileId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $json.id }}"
+        },
+        "options": {
+          "binaryPropertyName": "data"
+        }
+      },
+      "id": "2c7d73be-baa3-40eb-91d8-61c53cf98e01",
+      "name": "Download Week Schedule",
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [
+        208,
+        304
+      ],
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "",
+          "name": "Google Drive account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "fromJson",
+        "destinationKey": "calendar",
+        "options": {}
+      },
+      "id": "b57a6081-b5a6-4ce2-b331-8a74532592e7",
+      "name": "Parse Week Schedule",
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1.1,
+      "position": [
+        432,
+        304
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_DATA_TABLE_ID",
+          "cachedResultName": "LinkedIn Posted Log"
+        },
+        "returnAll": true
+      },
+      "id": "ab0752dc-f5ec-4875-bcef-787ad486574b",
+      "name": "Get Posted Log",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        640,
+        304
+      ],
+      "executeOnce": true,
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "const calendar = $('Parse Week Schedule').first().json.calendar || [];\nconst rows = $input.all().map(i => i.json).filter(r => r && r.post_id);\n\nconst IST_OFFSET = 19800000; // +05:30\nconst todayIST = new Date(Date.now() + IST_OFFSET).toISOString().slice(0, 10);\n\n// Hard rule: one post a day. If something already went out today, stop.\nif (rows.some(r => r.status === 'posted' && r.posted_on === todayIST)) {\n  return [];\n}\n\n// Post ids repeat every week (p01..p07), so the key must include the slot time,\n// otherwise next week's p01 looks like this week's p01 and never publishes.\nconst key = r => String(r.post_id !== undefined ? r.post_id : r.id) + '|' + String(r.publish_at !== undefined ? r.publish_at : r.when);\n\nconst done = new Set(rows.filter(r => r.status === 'posted').map(key));\n\nconst fails = {};\nrows.filter(r => r.status === 'failed').forEach(r => {\n  const k = key(r);\n  fails[k] = (fails[k] || 0) + 1;\n});\n\nconst now = Date.now();\nconst due = calendar\n  .filter(p => Array.isArray(p.images) && p.images.length > 0)\n  .filter(p => !done.has(key(p)))\n  .filter(p => (fails[key(p)] || 0) < 3)\n  .filter(p => new Date(p.when).getTime() <= now)\n  .sort((a, b) => new Date(a.when) - new Date(b.when));\n\nif (!due.length) return [];\n\nconst p = due[0];\nreturn [{ json: {\n  post_id: p.id,\n  publish_at: p.when,\n  local_time: p.local,\n  topic: p.topic || '',\n  images: p.images,\n  image: p.images[0],\n  image_list: p.images.join(', '),\n  post_text: p.text\n} }];"
+      },
+      "id": "9d645ee0-7b8c-4487-922c-98c2d9f1aa15",
+      "name": "Pick Due Posts",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        864,
+        304
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "fileFolder",
+        "searchMethod": "query",
+        "queryString": "=name = '{{ $json.image }}'",
+        "limit": 1,
+        "filter": {
+          "folderId": {
+            "__rl": true,
+            "cachedResultName": "LinkedIn",
+            "mode": "id",
+            "value": "YOUR_DRIVE_FOLDER_ID"
+          },
+          "whatToSearch": "files",
+          "includeTrashed": false
+        },
+        "options": {}
+      },
+      "id": "2f31a7a8-9654-47a1-979f-d69a0dec6c73",
+      "name": "Find Post Image",
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [
+        1488,
+        416
+      ],
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "",
+          "name": "Google Drive account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "download",
+        "fileId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $json.id }}"
+        },
+        "options": {
+          "binaryPropertyName": "data"
+        }
+      },
+      "id": "472555c4-3d0b-4808-964b-befaee9c7004",
+      "name": "Download Post Image",
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [
+        1712,
+        416
+      ],
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "",
+          "name": "Google Drive account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "person": "YOUR_LINKEDIN_PERSON_ID",
+        "text": "={{ $('Publish Loop').item.json.post_text }}",
+        "shareMediaCategory": "IMAGE",
+        "additionalFields": {
+          "visibility": "PUBLIC"
+        }
+      },
+      "id": "60287579-e6a7-452b-bc95-fcb967a3ffc1",
+      "name": "Publish To LinkedIn",
+      "type": "n8n-nodes-base.linkedIn",
+      "typeVersion": 1,
+      "position": [
+        1936,
+        416
+      ],
+      "credentials": {
+        "linkedInOAuth2Api": {
+          "id": "",
+          "name": "LinkedIn account"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_DATA_TABLE_ID",
+          "cachedResultName": "LinkedIn Posted Log"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "post_id": "={{ $('Publish Loop').item.json.post_id }}",
+            "publish_at": "={{ $('Publish Loop').item.json.publish_at }}",
+            "local_time": "={{ $('Publish Loop').item.json.local_time }}",
+            "topic": "={{ $('Publish Loop').item.json.topic }}",
+            "post_text": "={{ $('Publish Loop').item.json.post_text }}",
+            "images": "={{ $('Publish Loop').item.json.image }}",
+            "status": "posted",
+            "posted_on": "={{ new Date(Date.now() + 19800000).toISOString().slice(0,10) }}"
+          },
+          "schema": [
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "post_id",
+              "id": "post_id",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "publish_at",
+              "id": "publish_at",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "local_time",
+              "id": "local_time",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "topic",
+              "id": "topic",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "post_text",
+              "id": "post_text",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "images",
+              "id": "images",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "status",
+              "id": "status",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "posted_on",
+              "id": "posted_on",
+              "required": false,
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "cd3cd50c-651c-4b9e-badc-66a4946ede98",
+      "name": "Log Posted",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        2160,
+        352
+      ]
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "id": "e0896433-0fa5-4567-9af2-c61e26d606c0",
+      "name": "Publish Loop",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        1088,
+        304
+      ]
+    },
+    {
+      "parameters": {
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_DATA_TABLE_ID",
+          "cachedResultName": "LinkedIn Posted Log"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "post_id": "={{ $('Publish Loop').item.json.post_id }}",
+            "publish_at": "={{ $('Publish Loop').item.json.publish_at }}",
+            "local_time": "={{ $('Publish Loop').item.json.local_time }}",
+            "topic": "={{ $('Publish Loop').item.json.topic }}",
+            "post_text": "",
+            "images": "={{ $('Publish Loop').item.json.image }}",
+            "status": "failed",
+            "posted_on": ""
+          },
+          "schema": [
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "post_id",
+              "id": "post_id",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "publish_at",
+              "id": "publish_at",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "local_time",
+              "id": "local_time",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "topic",
+              "id": "topic",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "post_text",
+              "id": "post_text",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "images",
+              "id": "images",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "status",
+              "id": "status",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "posted_on",
+              "id": "posted_on",
+              "required": false,
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "7d0f52cb-b749-4964-98a4-8d989773b6cc",
+      "name": "Log Failure",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        2160,
+        528
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Setup\n\n1. Add a Google Drive credential and a LinkedIn credential.\n2. Add the generic OAuth2 credential the carousel lane needs — see the note under that lane.\n3. Keep linkedin-schedule.json and every post image in the shared LinkedIn Drive folder, flat, same filenames each week.\n4. Open Publish To LinkedIn and pick your profile in the Person dropdown.\n5. Activate. Checks every 30 min, 08:30 to 20:00 IST, every day, and publishes whatever is due.\n\nSingle images and carousels both publish automatically — see the two lane notes to the right.",
+        "height": 320,
+        "width": 816,
+        "color": 4
+      },
+      "id": "6a967931-d35d-496c-b8fb-f335aa7324c7",
+      "name": "Sticky Note 7d1b8efe",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        32,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "fmt",
+              "leftValue": "={{ $json.images.length }}",
+              "operator": {
+                "operation": "equals",
+                "type": "number"
+              },
+              "rightValue": 1
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          }
+        },
+        "options": {}
+      },
+      "id": "8f81cdc7-8b2c-48c8-acf4-5e766566daa5",
+      "name": "Route By Format",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1264,
+        304
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const info = $input.first().json || {};\nlet id = info.id || info.sub || '';\nif (!id) {\n  try {\n    const picked = $('Publish To LinkedIn').params.person;\n    id = (picked && typeof picked === 'object') ? (picked.value || '') : (picked || '');\n  } catch (e) { id = ''; }\n}\nid = String(id || '').trim();\nif (!/^[A-Za-z0-9_-]+$/.test(id)) {\n  throw new Error('Could not resolve your LinkedIn member id (got \"' + id + '\"). Run \"Get Person URN\" on its own and read the response. Two things usually cause this. (1) The LinkedIn credential must have Allowed HTTP Request Domains set to Specific Domains including api.linkedin.com, or every node here is blocked. (2) The endpoint has to match the credential: Legacy ON means /v2/me, Legacy OFF means /v2/userinfo.');\n}\nreturn [{ json: { author: 'urn:li:person:' + id, member_id: id } }];"
+      },
+      "id": "4ec869cd-c832-4722-8bd5-62ebfb7841b6",
+      "name": "Resolve Author URN",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1712,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const post = $('Publish Loop').first().json;\nconst owner = $('Resolve Author URN').first().json.author;\nconst files = Array.isArray(post.images) ? post.images : [];\nif (files.length < 2) {\n  throw new Error('Post ' + post.post_id + ' reached the carousel lane with ' + files.length + ' image(s).');\n}\nreturn files.map((file, i) => ({ json: {\n  post_id: post.post_id,\n  order: i,\n  file: file,\n  owner: owner\n} }));"
+      },
+      "id": "9e7a3eea-612a-4017-ac5c-eb524bdad4df",
+      "name": "Explode Carousel Images",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1936,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const src = $('Explode Carousel Images').all();\nreturn $input.all().map((item, i) => {\n  const v = item.json.value || {};\n  const name = src[i] ? src[i].json.file : ('image ' + i);\n  if (!v.uploadUrl || !v.image) {\n    throw new Error('LinkedIn returned no upload target for ' + name + ': ' + JSON.stringify(item.json).slice(0, 400));\n  }\n  return { json: {\n    post_id: src[i].json.post_id,\n    order: src[i].json.order,\n    file: name,\n    uploadUrl: v.uploadUrl,\n    image_urn: v.image\n  } };\n});"
+      },
+      "id": "5a7a46fd-e37e-4b91-af78-7846f04f2cc3",
+      "name": "Pair Upload Targets",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2384,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "fileFolder",
+        "searchMethod": "query",
+        "queryString": "=name = '{{ $json.file }}'",
+        "limit": 1,
+        "filter": {
+          "folderId": {
+            "__rl": true,
+            "cachedResultName": "LinkedIn",
+            "mode": "id",
+            "value": "YOUR_DRIVE_FOLDER_ID"
+          },
+          "whatToSearch": "files",
+          "includeTrashed": false
+        },
+        "options": {}
+      },
+      "id": "79f172d6-84b8-41e2-841f-b6b87ea72c6f",
+      "name": "Find Carousel Image",
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [
+        2608,
+        800
+      ],
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "",
+          "name": "Google Drive account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "download",
+        "fileId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $json.id }}"
+        },
+        "options": {
+          "binaryPropertyName": "data"
+        }
+      },
+      "id": "38eefeb3-0daa-49b9-a114-e8c7c57d0b5a",
+      "name": "Download Carousel Image",
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [
+        2832,
+        800
+      ],
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "",
+          "name": "Google Drive account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const RESERVED = ['\\\\', '|', '{', '}', '@', '[', ']', '(', ')', '<', '>', '*', '_', '~'];\nfunction littleEscape(s) {\n  let out = String(s === null || s === undefined ? '' : s);\n  for (const ch of RESERVED) { out = out.split(ch).join('\\\\' + ch); }\n  return out;\n}\n\nconst post = $('Publish Loop').first().json;\nconst author = $('Resolve Author URN').first().json.author;\nconst rows = $('Pair Upload Targets').all().map(i => i.json).sort((a, b) => a.order - b.order);\n\nif (rows.length < 2) {\n  throw new Error('A multi-image post needs at least 2 images; got ' + rows.length);\n}\nif (rows.length > 20) {\n  throw new Error('LinkedIn allows at most 20 images per post; got ' + rows.length);\n}\n\nconst total = rows.length;\nconst images = rows.map((r, i) => ({\n  id: r.image_urn,\n  altText: (post.topic ? post.topic + ' — ' : '') + 'slide ' + (i + 1) + ' of ' + total\n}));\n\nreturn [{ json: { payload: {\n  author: author,\n  commentary: littleEscape(post.post_text),\n  visibility: 'PUBLIC',\n  distribution: {\n    feedDistribution: 'MAIN_FEED',\n    targetEntities: [],\n    thirdPartyDistributionChannels: []\n  },\n  lifecycleState: 'PUBLISHED',\n  isReshareDisabledByAuthor: false,\n  content: { multiImage: { images: images } }\n} } }];"
+      },
+      "id": "528ce1d7-9c2b-4e07-b9c8-005a2ba80d57",
+      "name": "Assemble Carousel Post",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3504,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "dataTableId": {
+          "__rl": true,
+          "cachedResultName": "LinkedIn Posted Log",
+          "mode": "id",
+          "value": "YOUR_DATA_TABLE_ID"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "schema": [
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "post_id",
+              "id": "post_id",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "publish_at",
+              "id": "publish_at",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "local_time",
+              "id": "local_time",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "topic",
+              "id": "topic",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "post_text",
+              "id": "post_text",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "images",
+              "id": "images",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "status",
+              "id": "status",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "posted_on",
+              "id": "posted_on",
+              "required": false,
+              "type": "string"
+            }
+          ],
+          "value": {
+            "images": "={{ $('Publish Loop').first().json.image_list }}",
+            "local_time": "={{ $('Publish Loop').first().json.local_time }}",
+            "post_id": "={{ $('Publish Loop').first().json.post_id }}",
+            "post_text": "={{ $('Publish Loop').first().json.post_text }}",
+            "publish_at": "={{ $('Publish Loop').first().json.publish_at }}",
+            "status": "posted",
+            "topic": "={{ $('Publish Loop').first().json.topic }}",
+            "posted_on": "={{ new Date(Date.now() + 19800000).toISOString().slice(0,10) }}"
+          }
+        },
+        "options": {}
+      },
+      "id": "60dec165-0ab5-4bca-9622-c6dd2307e59e",
+      "name": "Log Carousel Posted",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        3952,
+        736
+      ]
+    },
+    {
+      "parameters": {
+        "dataTableId": {
+          "__rl": true,
+          "cachedResultName": "LinkedIn Posted Log",
+          "mode": "id",
+          "value": "YOUR_DATA_TABLE_ID"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "schema": [
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "post_id",
+              "id": "post_id",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "publish_at",
+              "id": "publish_at",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "local_time",
+              "id": "local_time",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "topic",
+              "id": "topic",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "post_text",
+              "id": "post_text",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "images",
+              "id": "images",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "status",
+              "id": "status",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "posted_on",
+              "id": "posted_on",
+              "required": false,
+              "type": "string"
+            }
+          ],
+          "value": {
+            "images": "={{ $('Publish Loop').first().json.image_list }}",
+            "local_time": "={{ $('Publish Loop').first().json.local_time }}",
+            "post_id": "={{ $('Publish Loop').first().json.post_id }}",
+            "post_text": "",
+            "publish_at": "={{ $('Publish Loop').first().json.publish_at }}",
+            "status": "failed",
+            "topic": "={{ $('Publish Loop').first().json.topic }}",
+            "posted_on": ""
+          }
+        },
+        "options": {}
+      },
+      "id": "bf1cb163-2228-4d83-935c-0a5a5ba649c8",
+      "name": "Log Carousel Failure",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        3952,
+        912
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Single-image lane\n\nUses n8n's built-in LinkedIn node. Pick your profile in the Person dropdown on \"Publish To LinkedIn\".",
+        "height": 256,
+        "width": 976,
+        "color": 4
+      },
+      "id": "6c52ec40-d7ce-4945-aee1-6e40e8c24d8c",
+      "name": "Lane note single",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1424,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Carousel lane — LinkedIn REST API\n\nThe built-in LinkedIn node only takes one image, so multi-image posts go direct to the API instead:\n\n1. **Get Person URN / Resolve Author URN** — who owns the post. Needs the openid + profile scopes on the LinkedIn credential; falls back to the profile picked in \"Publish To LinkedIn\".\n2. **Register Carousel Image** — POST /rest/images?action=initializeUpload, once per slide, returns an upload URL and an image URN.\n3. **Find / Download Carousel Image** — pulls the PNG out of the shared LinkedIn Drive folder.\n4. **Upload Carousel Image** — PUTs the bytes to that slide's upload URL.\n5. **Assemble Carousel Post** — builds the multiImage body, adds alt text per slide, and backslash-escapes LinkedIn's reserved characters in the copy.\n6. **Publish Carousel** — POST /rest/posts.\n\nThe one knob to watch: the **LinkedIn-Version** header (202610) on the two API nodes. LinkedIn sunsets versions after about a year — if these start returning 426, bump both to the current YYYYMM.",
+        "height": 352,
+        "width": 2736,
+        "color": 3
+      },
+      "id": "76a6ab9b-e8aa-4847-ac6f-8a0927895d89",
+      "name": "Lane note carousel",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1424,
+        704
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const targets = $('Pair Upload Targets').all();\nconst items = $input.all();\n\nif (items.length !== targets.length) {\n  throw new Error('Slide count mismatch: LinkedIn issued ' + targets.length + ' upload slots but Drive returned ' + items.length + ' file(s). Check that every slide filename in linkedin-schedule.json actually exists in the Drive folder.');\n}\n\nreturn items.map((item, i) => {\n  const t = targets[i].json;\n  const got = (item.json && item.json.name) ? item.json.name : '';\n  if (got && got !== t.file) {\n    throw new Error('Slide order drifted: expected ' + t.file + ' but Drive returned ' + got + '. Not publishing a scrambled carousel.');\n  }\n  return {\n    json: {\n      post_id: t.post_id,\n      order: t.order,\n      file: t.file,\n      uploadUrl: t.uploadUrl,\n      image_urn: t.image_urn\n    },\n    binary: item.binary\n  };\n});"
+      },
+      "id": "64b490a6-1ff0-4f96-ad22-f89b3df9a02f",
+      "name": "Attach Upload URL",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3056,
+        800
+      ],
+      "notes": "Pairs each downloaded PNG with the upload slot LinkedIn issued for it, and refuses to continue if the counts or filenames do not line up."
+    },
+    {
+      "parameters": {
+        "content": "## Why these four nodes needed a setting change\n\nn8n blocks a built-in credential inside an HTTP Request node unless that credential opts in. The LinkedIn credential shipped with **Allowed HTTP Request Domains = None**, which produced *\"This credential is configured to prevent use within an HTTP Request or GraphQL node\"*.\n\nFixed by opening **Credentials → LinkedIn account** and setting:\n\n- **Allowed HTTP Request Domains:** Specific Domains\n- **Allowed Domains:** `api.linkedin.com, www.linkedin.com, *.linkedin.com`\n\nScoped to LinkedIn rather than \"All\" so this credential can only ever be pointed at LinkedIn. All four nodes then reuse the same credential as the LinkedIn node — no second credential, no client secret, no developer app.\n\n### If Get Person URN starts failing\n\nThe endpoint has to match the credential's **Legacy** toggle:\n\n| Legacy | Scopes | Endpoint | Field |\n| --- | --- | --- | --- |\n| ON (current) | r_liteprofile | `https://api.linkedin.com/v2/me` | `id` |\n| OFF | openid, profile | `https://api.linkedin.com/v2/userinfo` | `sub` |\n\nIf you ever flip Legacy, change the URL on **Get Person URN** to match. The Resolve Author URN node reads either field, so only the URL needs touching.\n\nAlso worth knowing: LinkedIn access tokens last 60 days and it does not return a refresh token to standard apps, so this credential needs reconnecting every couple of months.",
+        "height": 656,
+        "width": 1200,
+        "color": 5
+      },
+      "id": "aba877b8-079d-4083-a262-3a3cb1be2a04",
+      "name": "Credential note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1424,
+        1088
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://api.linkedin.com/v2/me",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "linkedInOAuth2Api",
+        "options": {
+          "response": {
+            "response": {
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "872c93e9-afd6-418d-9a1f-2962b27a45d0",
+      "name": "Get Person URN",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        1488,
+        800
+      ],
+      "credentials": {
+        "linkedInOAuth2Api": {
+          "id": "",
+          "name": "LinkedIn account"
+        }
+      },
+      "notes": "Reads your LinkedIn member id so the API knows who owns the images and the post. Pick the LinkedIn API (generic OAuth2) credential here."
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.linkedin.com/rest/images?action=initializeUpload",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "linkedInOAuth2Api",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "LinkedIn-Version",
+              "value": "202610"
+            },
+            {
+              "name": "X-Restli-Protocol-Version",
+              "value": "2.0.0"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ initializeUploadRequest: { owner: $json.owner } }) }}",
+        "options": {}
+      },
+      "id": "2c4a0d10-9419-477d-b6d4-25cb1ffad951",
+      "name": "Register Carousel Image",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        2160,
+        800
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "credentials": {
+        "linkedInOAuth2Api": {
+          "id": "",
+          "name": "LinkedIn account"
+        }
+      },
+      "notes": "One call per slide. Returns an uploadUrl and an image URN for each."
+    },
+    {
+      "parameters": {
+        "method": "PUT",
+        "url": "={{ $json.uploadUrl }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "linkedInOAuth2Api",
+        "sendBody": true,
+        "contentType": "binaryData",
+        "inputDataFieldName": "data",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true
+            }
+          }
+        }
+      },
+      "id": "fa0a488b-aa01-4c66-b48f-b6e194e01c3c",
+      "name": "Upload Carousel Image",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        3280,
+        800
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "credentials": {
+        "linkedInOAuth2Api": {
+          "id": "",
+          "name": "LinkedIn account"
+        }
+      },
+      "notes": "PUTs the PNG bytes straight to the upload URL LinkedIn handed back for that slide."
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.linkedin.com/rest/posts",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "linkedInOAuth2Api",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "LinkedIn-Version",
+              "value": "202610"
+            },
+            {
+              "name": "X-Restli-Protocol-Version",
+              "value": "2.0.0"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.payload) }}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true
+            }
+          }
+        }
+      },
+      "id": "d9e20690-1f51-4dca-a0f8-bea4e8336968",
+      "name": "Publish Carousel",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        3728,
+        800
+      ],
+      "credentials": {
+        "linkedInOAuth2Api": {
+          "id": "",
+          "name": "LinkedIn account"
+        }
+      },
+      "onError": "continueErrorOutput",
+      "notes": "Creates the carousel. The new post URN comes back in the x-restli-id response header."
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Publishing Clock": {
+      "main": [
+        [
+          {
+            "node": "Find Week Schedule",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find Week Schedule": {
+      "main": [
+        [
+          {
+            "node": "Download Week Schedule",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Download Week Schedule": {
+      "main": [
+        [
+          {
+            "node": "Parse Week Schedule",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Week Schedule": {
+      "main": [
+        [
+          {
+            "node": "Get Posted Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Posted Log": {
+      "main": [
+        [
+          {
+            "node": "Pick Due Posts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pick Due Posts": {
+      "main": [
+        [
+          {
+            "node": "Publish Loop",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find Post Image": {
+      "main": [
+        [
+          {
+            "node": "Download Post Image",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Download Post Image": {
+      "main": [
+        [
+          {
+            "node": "Publish To LinkedIn",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Publish To LinkedIn": {
+      "main": [
+        [
+          {
+            "node": "Log Posted",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Log Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Posted": {
+      "main": [
+        [
+          {
+            "node": "Publish Loop",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Failure": {
+      "main": [
+        [
+          {
+            "node": "Publish Loop",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Publish Loop": {
+      "main": [
+        null,
+        [
+          {
+            "node": "Route By Format",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route By Format": {
+      "main": [
+        [
+          {
+            "node": "Find Post Image",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Get Person URN",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Resolve Author URN": {
+      "main": [
+        [
+          {
+            "node": "Explode Carousel Images",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pair Upload Targets": {
+      "main": [
+        [
+          {
+            "node": "Find Carousel Image",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find Carousel Image": {
+      "main": [
+        [
+          {
+            "node": "Download Carousel Image",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Carousel Posted": {
+      "main": [
+        [
+          {
+            "node": "Publish Loop",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Carousel Failure": {
+      "main": [
+        [
+          {
+            "node": "Publish Loop",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Download Carousel Image": {
+      "main": [
+        [
+          {
+            "node": "Attach Upload URL",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Person URN": {
+      "main": [
+        [
+          {
+            "node": "Resolve Author URN",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Explode Carousel Images": {
+      "main": [
+        [
+          {
+            "node": "Register Carousel Image",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Register Carousel Image": {
+      "main": [
+        [
+          {
+            "node": "Pair Upload Targets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Attach Upload URL": {
+      "main": [
+        [
+          {
+            "node": "Upload Carousel Image",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upload Carousel Image": {
+      "main": [
+        [
+          {
+            "node": "Assemble Carousel Post",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Assemble Carousel Post": {
+      "main": [
+        [
+          {
+            "node": "Publish Carousel",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Publish Carousel": {
+      "main": [
+        [
+          {
+            "node": "Log Carousel Posted",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Log Carousel Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": true
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "nodeGroups": [],
+  "tags": []
+}

@@ -8,9 +8,10 @@ Built by [Rahul Sharma](https://github.com/RjRahulSharma01), founder of [Instant
 
 | Workflow | What it automates | Stack |
 |----------|-------------------|-------|
+| [LinkedIn daily autopilot](workflows/linkedin-daily-autopilot/) | Publishes one scheduled LinkedIn post a day, single images and carousels via the REST API, with dedupe, retry caps and an audit log | LinkedIn REST API, Google Drive, n8n Data Tables, JavaScript |
 | [AI video autoposter](workflows/ai-video-autoposter/) | Daily AI video concept → Veo3 prompt → rendered video → published to 9 social platforms | GPT-4.1 agents, Veo3 via fal.ai, Blotato, Google Sheets |
 
-More workflows are on the way: blog auto-publishing, LinkedIn post drafting, lead routing and weekly reporting.
+More workflows are on the way: blog auto-publishing, lead routing and weekly reporting.
 
 ## How to use a workflow
 

@@ -1,0 +1,24 @@
+[
+  {
+    "id": "p01",
+    "when": "2026-12-01T03:30:00Z",
+    "local": "Mon 09:00 IST",
+    "topic": "Why most AI content fails",
+    "images": [
+      "p01.png"
+    ],
+    "text": "Single-image post copy goes here."
+  },
+  {
+    "id": "p02",
+    "when": "2026-12-02T04:30:00Z",
+    "local": "Tue 10:00 IST",
+    "topic": "5 automations every CMO should run",
+    "images": [
+      "p02-1.png",
+      "p02-2.png",
+      "p02-3.png"
+    ],
+    "text": "Carousel post copy goes here."
+  }
+]
