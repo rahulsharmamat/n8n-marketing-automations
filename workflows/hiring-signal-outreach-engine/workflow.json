@@ -1,0 +1,1619 @@
+{
+  "name": "B2B hiring-signal outreach engine",
+  "nodes": [
+    {
+      "parameters": {
+        "inputSource": "passthrough"
+      },
+      "name": "Market Input",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        0,
+        16
+      ],
+      "id": "b92606ca-45af-5a7e-bd4e-7eee8a97a3e8"
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_LEAD_LIST_TABLE_ID",
+          "cachedResultName": "lead_list"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "is_synthetic",
+              "condition": "isFalse"
+            }
+          ]
+        },
+        "returnAll": true
+      },
+      "name": "Load Past Leads",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        224,
+        16
+      ],
+      "executeOnce": true,
+      "alwaysOutputData": true,
+      "id": "2713101f-ba97-5159-953d-ff86e3ec1d81"
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_SUPPRESSION_TABLE_ID",
+          "cachedResultName": "suppression_list"
+        },
+        "returnAll": true
+      },
+      "name": "Load Unsubscribed",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        448,
+        16
+      ],
+      "executeOnce": true,
+      "alwaysOutputData": true,
+      "id": "de6a5211-d21c-535c-b7ee-b22c0661eff9"
+    },
+    {
+      "parameters": {
+        "jsCode": "// ==== PASTE YOUR KEYS HERE (keep the quotes) ====\nconst JOOBLE_KEY = 'YOUR_JOOBLE_KEY';\n// One Jooble key per country site (sub-domain). jooble.org = USA.\nconst JOOBLE_KEYS = {\n  us: 'YOUR_JOOBLE_KEY_US',\n  in: 'YOUR_JOOBLE_KEY_IN',\n  ae: 'YOUR_JOOBLE_KEY_AE',\n  au: 'YOUR_JOOBLE_KEY_AU',\n  ca: 'YOUR_JOOBLE_KEY_CA',\n  sg: 'YOUR_JOOBLE_KEY_SG',\n  my: 'YOUR_JOOBLE_KEY_MY',\n  ph: 'YOUR_JOOBLE_KEY_PH',\n  id: 'YOUR_JOOBLE_KEY_ID',\n  sa: 'YOUR_JOOBLE_KEY_SA',\n  qa: 'YOUR_JOOBLE_KEY_QA'\n};\nconst JSEARCH_KEY = 'YOUR_RAPIDAPI_JSEARCH_KEY';\n// =================================================\nconst cfg = $('Market Input').first().json;\nconst helpers = this.helpers;\nconst day = Math.floor(Date.now() / 86400000);\nconst rot = (arr, n, offset) => { const a = arr || []; if (!a.length) return []; const out = []; for (let i = 0; i < Math.min(n, a.length); i++) out.push(a[(day * n + i + (offset || 0)) % a.length]); return [...new Set(out)]; };\nconst seen = new Set();\ntry { for (const i of $('Load Past Leads').all()) { if (i.json.vacancy_id) seen.add(String(i.json.vacancy_id)); } } catch (e) {}\nconst EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)*\\.[A-Za-z]{2,6}(?![A-Za-z])/g;\nconst BAD = /^(no-?reply|noreply|donotreply|privacy|gdpr|dpo|example|test|abuse|postmaster|webmaster)/i;\nconst BOARD = /(jooble|indeed|linkedin|glassdoor|mycareersfuture|naukri|bayt|seek|jobstreet|gulftalent|monster|ziprecruiter|careerjet|example\\.|domain\\.)/i;\nconst strip = (s) => String(s || '').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&#39;/g, \"'\").replace(/&quot;/g, '\"').replace(/\\s+/g, ' ').trim();\nconst emailIn = (s) => (String(s || '').match(EMAIL_RE) || []).map((e) => e.toLowerCase().replace(/^[._-]+|[._-]+$/g, '')).find((e) => !BAD.test(e) && !BOARD.test(e.split('@')[1] || '')) || '';\nconst host = (u) => { const h = String(u || '').toLowerCase().replace(/^[a-z]+:\\/\\//, '').replace(/^www\\./, '').split(/[\\/?#:]/)[0]; return /^[a-z0-9.-]+\\.[a-z]{2,}$/.test(h) && !BOARD.test(h) ? h : ''; };\nconst out = [];\nconst log = [];\nconst add = (j) => {\n  if (!j.company_name || !j.vacancy_id) return;\n  if (/^(confidential|anonymous|undisclosed|not disclosed|n\\/a|private|hiring company)$/i.test(j.company_name.trim())) return;\n  if (seen.has(j.vacancy_id)) return;\n  seen.add(j.vacancy_id);\n  j.market = cfg.market;\n  j.job_text = String(j.job_text || '').slice(0, 2500);\n  j.email_contact = j.email_contact || emailIn(j.job_text);\n  out.push({ json: j });\n};\n\n// 1) Jooble (free keys, one per country site). Countries without a key (Thailand, Vietnam, Kuwait, Bahrain, Oman) are skipped.\nif (Object.keys(JOOBLE_KEYS).length) {\n  const kws = rot(cfg.keywords, cfg.keywords_per_run || 2, 0);\n  const locs = rot(cfg.jooble_locations, cfg.locations_per_run || 3, 1);\n  for (const loc of locs) {\n    for (const kw of kws) {\n      const body = { keywords: kw, location: loc.location, page: '1', ResultOnPage: '50' };\n      const k = loc.country_code === 'US' ? JOOBLE_KEYS.us : JOOBLE_KEYS[loc.sub];\n      const urls = k && !k.startsWith('YOUR_') ? [(loc.country_code === 'US' ? 'https://jooble.org/api/' : 'https://' + loc.sub + '.jooble.org/api/') + k] : [];\n      if (!urls.length) { log.push('jooble: no key for ' + loc.country); continue; }\n      let r = null;\n      for (const url of urls) {\n        try { r = await helpers.httpRequest({ method: 'POST', url, body, json: true, timeout: 25000 }); if (r && Array.isArray(r.jobs)) break; } catch (e) { r = null; }\n      }\n      if (!r || !Array.isArray(r.jobs)) { log.push('jooble failed: ' + loc.location + ' / ' + kw); continue; }\n      for (const j of r.jobs) {\n        add({\n          vacancy_id: 'jooble-' + String(j.id || j.link),\n          company_name: strip(j.company),\n          role: strip(j.title),\n          city: strip(j.location) || loc.location,\n          country: loc.country,\n          country_code: loc.country_code,\n          job_text: strip(j.snippet),\n          job_url: String(j.link || ''),\n          employer_website: '',\n          job_source: 'jooble',\n          publisher: strip(j.source) || 'Jooble'\n        });\n      }\n    }\n  }\n} else { log.push('jooble skipped: key not pasted'); }\n\n// 2) JSearch / Google for Jobs (free 200 calls a month: one call per run).\nif (JSEARCH_KEY && !JSEARCH_KEY.startsWith('YOUR_')) {\n  for (const s of rot(cfg.jsearch, 1, 2)) {\n    try {\n      const r = await helpers.httpRequest({ method: 'GET', url: 'https://jsearch.p.rapidapi.com/search-v2', qs: { query: s.query, country: s.country_code.toLowerCase(), date_posted: '3days', page: '1', num_pages: '1' }, headers: { 'X-RapidAPI-Key': JSEARCH_KEY, 'X-RapidAPI-Host': 'jsearch.p.rapidapi.com' }, json: true, timeout: 60000 });\n      const list = r && r.data ? (Array.isArray(r.data) ? r.data : (r.data.jobs || [])) : [];\n      for (const j of list) {\n        add({\n          vacancy_id: 'jsearch-' + String(j.job_id),\n          company_name: strip(j.employer_name),\n          role: strip(j.job_title),\n          city: strip(j.job_city) || strip(j.job_state),\n          country: s.country,\n          country_code: s.country_code,\n          job_text: strip(j.job_description),\n          job_url: String(j.job_apply_link || j.job_google_link || ''),\n          employer_website: host(j.employer_website) ? 'https://' + host(j.employer_website) : '',\n          job_source: 'jsearch',\n          publisher: strip(j.job_publisher) || 'Google for Jobs'\n        });\n      }\n    } catch (e) { log.push('jsearch failed: ' + s.query + ' ' + e.message); }\n  }\n} else { log.push('jsearch skipped: key not pasted'); }\n\n// 3) MyCareersFuture (Singapore, public, no key).\nif (cfg.mcf) {\n  for (let p = 0; p < 2; p++) {\n    try {\n      const r = await helpers.httpRequest({ method: 'GET', url: 'https://api.mycareersfuture.gov.sg/v2/jobs', qs: { limit: 100, page: p, sortBy: 'new_posting_date' }, json: true, timeout: 30000 });\n      for (const j of (r && r.results) || []) {\n        const co = (j.postedCompany && j.postedCompany.name) || (j.hiringCompany && j.hiringCompany.name) || '';\n        const site = (j.postedCompany && j.postedCompany.website) || '';\n        add({\n          vacancy_id: 'mcf-' + String(j.uuid || (j.metadata && j.metadata.jobPostId)),\n          company_name: strip(co),\n          role: strip(j.title),\n          city: 'Singapore',\n          country: 'Singapore',\n          country_code: 'SG',\n          job_text: strip(j.description),\n          job_url: (j.metadata && j.metadata.jobDetailsUrl) || ('https://www.mycareersfuture.gov.sg/job/' + (j.uuid || '')),\n          employer_website: host(site) ? 'https://' + host(site) : '',\n          job_source: 'mycareersfuture',\n          publisher: 'MyCareersFuture'\n        });\n      }\n    } catch (e) { log.push('mycareersfuture failed: ' + e.message); break; }\n  }\n}\nif (!out.length) throw new Error('No vacancies fetched for ' + cfg.market + '. ' + log.join(' | '));\nreturn out;\n"
+      },
+      "name": "Fetch Vacancies",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        672,
+        16
+      ],
+      "executeOnce": true,
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 5000,
+      "notes": "Paste the Jooble and JSearch keys at the top of this code.",
+      "id": "7cfbbdd9-cda8-5b0b-bf61-8444a426d281"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Picks today's candidates. Final caps are applied after the email lookup in 'Apply Caps'.\n// Leads saved earlier with a valid email but no draft (AI rate limit) are re-queued first, once, for up to 14 days.\nconst cfg = $('Market Input').first().json;\nconst dry = !!cfg.dry_run;\nconst days = Math.floor((Date.now() - Date.parse(cfg.start_date || '2026-11-02')) / 86400000);\nconst MAX_EMAIL = dry ? 3 : (days < 7 ? 10 : days < 14 ? 20 : 40);\nconst POOL_WITH_EMAIL = MAX_EMAIL + 5;\nconst POOL_NO_EMAIL = dry ? 4 : Math.min(40, MAX_EMAIL * 3);\nconst FREE = new RegExp(String.raw`^(gmail|googlemail|outlook|hotmail|live|yahoo|icloud|me|mac|msn|aol|gmx|mail|yandex|proton|protonmail|zoho|zohomail|rediffmail|ymail|yahoo\\.co|hotmail\\.co|outlook\\.co)\\.`, 'i');\nconst PH = /^(firstname|first[._-]?name|lastname|last[._-]?name|surname|(first(name)?|f)[._-]?(last(name)?|surname)|name[._-]?surname|fname|lname|yourname|your[._-]?name|your[._-]?email|name|username|user|email|someone|john[._-]?doe|jane[._-]?doe|example|test|xxx|abc|xyz)$/i;\nconst key = (j) => String(j.company_name).toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim() + '|' + String(j.country_code || '');\nconst domainOf = (j) => {\n  const w = String(j.employer_website || '').toLowerCase().replace(/^https?:\\/\\//, '').replace(/^www\\./, '').split(/[\\/?#]/)[0];\n  if (w && w.includes('.') && !FREE.test(w)) return w;\n  const e = String(j.email_contact || '').toLowerCase().split('@')[1] || '';\n  return e && !FREE.test(e) ? e : '';\n};\nconst pastRows = (() => { try { return $('Load Past Leads').all().map((i) => i.json || {}); } catch (e) { return []; } })();\nconst vacCount = {};\nfor (const r of pastRows) if (r.vacancy_id) vacCount[r.vacancy_id] = (vacCount[r.vacancy_id] || 0) + 1;\nconst isRetry = (r) => r.auto_outreach_status === 'manual_follow_up' && !!r.email_contact && !r.email_body && r.market === cfg.market && vacCount[r.vacancy_id] === 1 && (Date.now() - Date.parse(r.added_at || '')) < 14 * 86400000;\nconst seenCompanies = new Set();\nconst seenEmails = new Set();\nfor (const r of pastRows) { if (isRetry(r)) continue; if (r.company_name) seenCompanies.add(key(r)); if (r.email_contact) seenEmails.add(String(r.email_contact).toLowerCase()); }\nconst blockedEmails = new Set();\nconst blockedDomains = new Set();\ntry { for (const i of $('Load Unsubscribed').all()) { if (i.json.email) blockedEmails.add(String(i.json.email).toLowerCase()); const dm = String(i.json.domain || '').toLowerCase(); if (dm && !FREE.test(dm)) blockedDomains.add(dm); } } catch (e) {}\n// Fit filter: skip leads unlikely to buy (frontline/shift roles, government and public bodies, single-outlet shops).\nconst FRONTLINE = /\\b(crew|cashier|retail (sales )?associate|sales associate|shop assistant|store assistant|cleaner|cleaning (staff|crew|operative|attendant)|housekeep\\w*|janitor|custodian|driver|delivery (driver|rider|associate|executive|boy|agent|partner)|rider|courier|chauffeur|labou?rer|general worker|helper|waiter|waitress|waitstaff|food server|restaurant server|banquet server|dishwasher|steward|kitchen (helper|assistant|porter)|barista|security (guard|officer)|guard|beautician|nail tech\\w*|hair ?stylist|hairdresser|barber|masseu\\w*|massage therapist|spa therapist|picker|packer|forklift|warehouse (associate|worker|operative)|maid|nanny|domestic|household|residence assistant|shift lead|caregiver|care assistant|construction worker|mover|loader|car wash|valet|gardener|landscap\\w*|farm worker|fruit picker|production operator|machine operator|factory worker)\\b/i;\nconst PUBLIC = /\\b(ministry|government|govt|department of|dept\\.? of|city of|county of|state of|municipal\\w*|council|authority|commission|police|armed forces|army|navy|air force|embassy|consulate|public school|school district|nhs|health service|public service|statutory board|parliament|tribunal|court of)\\b/i;\nconst SMALL = /(7[- ]?eleven|\\bfranchise\\b|\\b(mini ?mart|minimart|kiosk|stall|salon|day spa|cafe|café|coffee shop|eatery|bakery|laundry|laundromat|tailor|grocer\\w*|food court|hawker|bistro|diner|takeaway|pizzeria|car wash|barbershop|nail bar|beauty parlou?r)\\b|\\b\\w+ ?(&|and) ?go store\\b)/i;\nconst lowFit = (j) => FRONTLINE.test(String(j.role || '')) || PUBLIC.test(String(j.company_name || '')) || SMALL.test(String(j.company_name || ''));\n// Jooble sometimes returns jobs from another country for a city search: drop US-state or US/UK locations outside those markets.\nconst US_STATE = /,\\s*(AL|AK|AZ|AR|CA|CO|CT|DE|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY|DC)\\b/;\nconst AU_STATE = /,\\s*(NSW|VIC|QLD|WA|SA|TAS|ACT|NT)\\b/;\nconst wrongPlace = (j) => {\n  const loc = String(j.city || '');\n  const cc = String(j.country_code || '').toUpperCase();\n  if (cc === 'US') return /\\b(united kingdom|india|canada|australia)\\b/i.test(loc);\n  if (/\\b(united states|usa|united kingdom)\\b/i.test(loc)) return true;\n  if (cc === 'AU' && AU_STATE.test(loc)) return false;\n  if (cc === 'CA') return US_STATE.test(loc.replace(/,\\s*CA\\b/g, ''));\n  return US_STATE.test(loc);\n};\nconst items = $input.all().map((i) => i.json).filter((j) => j.company_name && j.vacancy_id && !seenCompanies.has(key(j)) && !lowFit(j) && !wrongPlace(j));\nfor (const j of items) { if (j.email_contact && PH.test(String(j.email_contact).split('@')[0])) j.email_contact = ''; j.apollo_domain = domainOf(j); }\nitems.sort((a, b) => (b.email_contact ? 1 : 0) - (a.email_contact ? 1 : 0));\nconst used = new Set();\nconst out = [];\nlet nEmail = 0;\nlet nNoEmail = 0;\n// 1) Re-queue earlier leads that have a valid email but never got a draft.\nconst retryRows = pastRows.filter(isRetry).sort((a, b) => String(a.added_at).localeCompare(String(b.added_at)));\nfor (const r of retryRows) {\n  if (nEmail >= MAX_EMAIL) break;\n  const e = String(r.email_contact).toLowerCase();\n  const dm = e.split('@')[1] || '';\n  if (PH.test(e.split('@')[0]) || blockedEmails.has(e) || blockedDomains.has(dm) || used.has(key(r))) continue;\n  const j = { vacancy_id: r.vacancy_id, company_name: r.company_name, role: r.role || '', city: r.city || '', country: r.country || '', country_code: r.country_code || '', job_text: '', job_url: r.job_url || '', employer_website: r.employer_website || '', job_source: r.job_source || '', publisher: r.publisher || '', market: cfg.market, email_contact: e, email_source: r.email_source || 'website', contact_name: r.contact_name || '', contact_role: r.contact_role || '', phone_contact: r.phone_contact || '', phone_source: r.phone_source || '', is_retry: true };\n  j.apollo_domain = domainOf(j);\n  seenEmails.add(e);\n  used.add(key(j));\n  out.push({ json: j });\n  nEmail++;\n}\n// 2) Today's new leads.\nfor (const j of items) {\n  if (used.has(key(j))) continue;\n  if (j.apollo_domain && blockedDomains.has(j.apollo_domain)) continue;\n  if (j.email_contact) {\n    const e = j.email_contact.toLowerCase();\n    const dm = e.split('@')[1] || '';\n    if (blockedEmails.has(e) || blockedDomains.has(dm) || seenEmails.has(e)) continue;\n    if (nEmail >= POOL_WITH_EMAIL) continue;\n    seenEmails.add(e);\n    nEmail++;\n  } else {\n    if (nNoEmail >= POOL_NO_EMAIL) continue;\n    nNoEmail++;\n  }\n  used.add(key(j));\n  out.push({ json: j });\n  if (nEmail >= POOL_WITH_EMAIL && nNoEmail >= POOL_NO_EMAIL) break;\n}\nreturn out;"
+      },
+      "name": "Pick New Leads",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        896,
+        16
+      ],
+      "id": "55eff0b8-de58-5548-99bf-7db594d6ff7f"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "w1",
+              "leftValue": "={{ !!$json.email_contact && !new RegExp(\"^(\\\\d+[-_.])?(info|information|contact|contactus|contact-us|hello|hi|office|admin|administration|mail|email|post|reception|switchboard|job|jobs|apply|application|applications|career|careers|recruit|recruiting|recruitment|hr|hrd|humanresources|people|talent|work|workwithus|joinus|cv|resume|resumes|empleo|emploi|support|service|services|sales|enquiries|enquiry|inquiries|inquiry|team|staff|general|hq|main|central|accounts|billing|marketing|hiring|hr\\\\.team|hrteam)([._-][a-z0-9]+)*\\\\d*$\", \"i\").test(String($json.email_contact).split(\"@\")[0]) }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              },
+              "rightValue": ""
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "name": "Has Ad Email?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1120,
+        16
+      ],
+      "id": "14e31952-7760-58c0-ac4b-ff9a2f35a6e2"
+    },
+    {
+      "parameters": {
+        "numberInputs": 3
+      },
+      "name": "Collect Leads",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        2688,
+        0
+      ],
+      "id": "4566513e-4d35-57c1-aa59-f9a091dce5be"
+    },
+    {
+      "parameters": {
+        "jsCode": "// n8n stops a Code step after 60 seconds: leads are checked 8 at a time inside a 48-second budget.\nconst T0 = Date.now();\nconst left = () => 48000 - (Date.now() - T0);\n// For leads whose ad had no personal email: search snippets, then the company's own website (homepage + up to 4 contact/career pages).\nconst DIRECTORY = /(linkedin|facebook|instagram|indeed|glassdoor|naukri|foundit|shine|bayt|gulftalent|naukrigulf|seek|jobstreet|jobsdb|mycareersfuture|jooble|monster|ziprecruiter|simplyhired|careerbuilder|wikipedia|youtube|twitter|x\\.com|tiktok|google|bing|yelp|tripadvisor|kompass|crunchbase|zoominfo|apollo|rocketreach|dnb|bloomberg|trustpilot|justdial|indiamart|tofler|zaubacorp|yellowpages|opencorporates|ambitionbox|careerjet|wellfound|angel)\\./i;\nconst FREE = new RegExp(String.raw`^(gmail|googlemail|outlook|hotmail|live|yahoo|icloud|me|mac|msn|aol|gmx|mail|yandex|proton|protonmail|zoho|zohomail|rediffmail|ymail|yahoo\\.co|hotmail\\.co|outlook\\.co)\\.`, 'i');\nconst ATS = new RegExp(String.raw`(^|\\.)(teamtailor|varbi|jobylon|reachmee|myworkdayjobs|workday|successfactors|sapsf|lever|greenhouse|recruitee|emply|hr-manager|hrmanager|webcruiter|jobvite|smartrecruiters|workable|personio|softgarden|rexx-systems|dvinci|talentech|jobbnorge|intelliplan|icims|taleo|oraclecloud|bamboohr|jobteaser|join|onlyfy|prescreen|umantis|breezy|pinpointhq|homerun|recman|talentlyft|zohorecruit|jobadder|hirehive|careers-page|jobs2web|csod|ultipro|paylocity|rippling|ashbyhq|manatal|hibob|traffit|erecruiter|pracuj|welcometothejungle|keka|darwinbox|freshteam|naukri|zimyo|recruitcrm|ceipal|bullhorn|jazzhr|applytojob|paycomonline|adp|dayforcehcm|ukg)\\.[a-z.]+$`, 'i');\nconst GENERIC = new RegExp(String.raw`^(\\d+[-_.])?(info|information|contact|contactus|contact-us|hello|hi|office|admin|administration|mail|email|post|reception|switchboard|job|jobs|apply|application|applications|career|careers|recruit|recruiting|recruitment|hr|hrd|humanresources|people|talent|work|workwithus|joinus|cv|resume|resumes|empleo|emploi|support|service|services|sales|enquiries|enquiry|inquiries|inquiry|team|staff|general|hq|main|central|accounts|billing|marketing|hiring|hr\\.team|hrteam)([._-][a-z0-9]+)*\\d*$`, 'i');\nconst BAD_LOCAL = /^(no-?reply|noreply|donotreply|privacy|gdpr|dpo|abuse|webmaster|postmaster|example|test|name|firstname|user|your|email|investor|investors|investorrelations|ir|press|media|pr|legal|compliance|lab|security|billing|accounts|accounting|finance|invoice|invoices|customercare|customer\\.?care|customerservice|customer\\.?service|customersupport|support|helpdesk|sales|orders|feedback|complaints?|grievance|ethics|whistleblow\\w*|marketing|partners|partnerships|enquiry|enquiries)([._@-]|$)/i;\nconst PREFER = ['hr', 'careers', 'career', 'jobs', 'recruit', 'talent', 'people', 'hiring', 'info', 'contact', 'hello', 'office'];\nconst STOP = /^(inc|llc|ltd|limited|pvt|private|plc|corp|corporation|co|company|group|holdings|the|and|of|pte|sdn|bhd|pty|fze|fzco|fzllc|llp|services|solutions|technologies|technology|international|global|india|usa|uae|australia|canada|singapore)$/;\nconst root = (d) => { const parts = String(d || '').toLowerCase().replace(/^www\\./, '').split('.').filter(Boolean); if (parts.length < 3) return parts.join('.'); const sld = parts[parts.length - 2]; return (['co', 'com', 'org', 'net', 'ac', 'gov', 'edu'].includes(sld)) ? parts.slice(-3).join('.') : parts.slice(-2).join('.'); };\nconst isGeneric = (e) => GENERIC.test(String(e || '').split('@')[0].normalize('NFD').replace(/[̀-ͯ]/g, ''));\nconst tokens = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').split(/[^a-z0-9]+/).filter((t) => t.length >= 3 && !STOP.test(t));\nconst hostOf = (u) => { const s = String(u || '').trim().toLowerCase(); if (!s) return ''; const h = s.replace(/^[a-z]+:\\/\\//, '').replace(/^www\\./, '').split(/[\\/?#:]/)[0]; return /^[a-z0-9.-]+\\.[a-z]{2,}$/.test(h) ? h : ''; };\nconst absUrl = (h, base) => { h = String(h || '').trim(); if (/^https?:\\/\\//i.test(h)) return h; if (/^\\/\\//.test(h)) return 'https:' + h; if (/^(mailto|tel|javascript):/i.test(h)) return ''; return base + '/' + h.replace(/^\\.?\\//, ''); };\nconst brand = (d) => { const parts = String(d || '').toLowerCase().split('.').filter(Boolean); if (parts.length < 2) return parts[0] || ''; const sld = parts[parts.length - 2]; return (['co', 'com', 'org', 'net', 'ac', 'gov'].includes(sld) && parts.length > 2) ? parts[parts.length - 3] : sld; };\nconst clean = (s) => String(s || '').replace(/<[^>]+>/g, ' ').replace(/&#64;|&commat;|\\s?\\[at\\]\\s?|\\s?\\(at\\)\\s?/gi, '@').replace(/&#46;|\\s?\\[dot\\]\\s?|\\s?\\(dot\\)\\s?/gi, '.');\nconst extract = (s) => [...new Set((clean(s).match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}/gi) || []).map((e) => e.toLowerCase().replace(/^mailto:/, '').replace(/\\.$/, '')))]\n  .filter((e) => !/\\.(png|jpe?g|gif|svg|webp|css|js|ico)$/i.test(e) && !BAD_LOCAL.test(e) && !/(sentry|wixpress|example\\.|domain\\.|email\\.com|yourcompany)/i.test(e));\nconst fetchText = async (url) => {\n  if (left() < 2500) return '';\n  try {\n    const r = await this.helpers.httpRequest({ method: 'GET', url, timeout: Math.min(7000, left()), headers: { 'User-Agent': 'Mozilla/5.0 (compatible; OutreachBot/1.0; +https://your-domain.com)' } });\n    return typeof r === 'string' ? r : JSON.stringify(r || '');\n  } catch (e) { return ''; }\n};\nconst pick = (emails, host) => {\n  const same = emails.filter((e) => brand(e.split('@')[1]) === brand(host));\n  if (!same.length) return '';\n  const score = (e) => { const l = e.split('@')[0]; const i = PREFER.findIndex((p) => l.startsWith(p)); return i < 0 ? PREFER.length : i; };\n  return same.sort((a, b) => (isGeneric(a) - isGeneric(b)) || (score(a) - score(b)))[0];\n};\nconst leads = $('Has Ad Email?').all(1).map((i) => ({ ...i.json }));\nconst results = $input.all();\nconst out = new Array(leads.length);\nconst one = async (i) => {\n  const l = leads[i];\n  const r = (results[i] && results[i].json) || {};\n  const web = (r.web && Array.isArray(r.web.results)) ? r.web.results : [];\n  let host = hostOf(l.employer_website);\n  if (host && (DIRECTORY.test(host) || FREE.test(host) || ATS.test(host))) host = '';\n  if (host) host = root(host);\n  const toks = tokens(l.company_name);\n  if (!host) {\n    const cand = web.map((w) => hostOf(w.url)).find((h) => h && !DIRECTORY.test(h) && !FREE.test(h) && !ATS.test(h) && toks.some((t) => h.replace(/[^a-z0-9]/g, '').includes(t)));\n    if (cand) host = root(cand);\n  }\n  // Free fallback when web search found nothing (or search credits ran out): Clearbit's public company-name lookup, no key needed.\n  if (!host && toks.length) {\n    try {\n      const sug = await this.helpers.httpRequest({ method: 'GET', url: 'https://autocomplete.clearbit.com/v1/companies/suggest', qs: { query: l.company_name }, json: true, timeout: Math.max(1000, Math.min(6000, left() - 1000)) });\n      const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]/g, '');\n      const cc = String(l.country_code || '').toLowerCase();\n      const ok = (Array.isArray(sug) ? sug : []).filter((s) => s && s.domain && !DIRECTORY.test(s.domain) && !FREE.test(s.domain) && !ATS.test(s.domain) && (toks.length === 1 ? tokens(s.name).join('') === toks[0] : toks.every((t) => norm(s.name).includes(t) || norm(s.domain).includes(t))));\n      const best = ok.find((s) => cc && String(s.domain).toLowerCase().endsWith('.' + cc)) || ok[0];\n      if (best) { host = root(hostOf(best.domain)); l.website_source = 'clearbit'; }\n    } catch (e) {}\n  }\n  const adGeneric = l.email_contact || '';\n  let best = '';\n  let where = '';\n  const consider = (list, w) => { const e = pick(list, host); if (e && (!best || (isGeneric(best) && !isGeneric(e)))) { best = e; where = w; } };\n  const done = () => best && !isGeneric(best);\n  if (host) {\n    const snip = web.map((w) => (w.description || '') + ' ' + ((w.extra_snippets || []).join(' '))).join(' ');\n    consider(extract(snip), 'web search');\n  }\n  if (!done() && host) {\n    const base = 'https://' + host;\n    const home = await fetchText(base);\n    consider(extract(home), base);\n    if (!done() && home) {\n      const links = [...new Set([...home.matchAll(/href=[\"']([^\"'#]+)[\"']/gi)].map((m) => m[1]).filter((h) => /(contact|about|career|jobs|team|people|hr|reach-us|get-in-touch|impressum)/i.test(h)))].slice(0, 4);\n      for (const h of links) {\n        const u = absUrl(h, base);\n        if (!u || brand(hostOf(u)) !== brand(host)) continue;\n        const t = await fetchText(u);\n        consider(extract(t), u);\n        if (done()) break;\n      }\n    }\n  }\n  if (done()) { l.email_contact = best; l.email_source = 'website'; l.email_found_at = where; l.email_generic = false; if (adGeneric) l.generic_email = adGeneric; }\n  else if (adGeneric) { l.email_contact = adGeneric; l.email_source = 'job_ad'; l.email_generic = true; }\n  else if (best) { l.email_contact = best; l.email_source = 'website'; l.email_found_at = where; l.email_generic = true; }\n  else { l.email_generic = false; }\n  if (host && !l.employer_website) l.employer_website = 'https://' + host;\n  const ad = host || root(l.apollo_domain);\n  l.apollo_domain = (ad && !ATS.test(ad) && !DIRECTORY.test(ad) && !FREE.test(ad)) ? ad : '';\n  out[i] = { json: l, pairedItem: { item: i } };\n};\nlet k = 0;\nawait Promise.all(Array.from({ length: 8 }, async () => { while (k < leads.length) { const i = k++; try { await one(i); } catch (e) { out[i] = { json: leads[i], pairedItem: { item: i } }; } } }));\nreturn out;\n"
+      },
+      "name": "Find Email Online",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1568,
+        160
+      ],
+      "id": "d43794a5-1a92-5303-a04d-560d78a7df02"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "w2",
+              "leftValue": "={{ !$json.email_contact || $json.email_generic === true }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              },
+              "rightValue": ""
+            },
+            {
+              "id": "w3",
+              "leftValue": "={{ $json.apollo_domain }}",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              },
+              "rightValue": ""
+            },
+            {
+              "id": "w4",
+              "leftValue": "={{ $('Market Input').first().json.allow_apollo === true }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              },
+              "rightValue": ""
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "name": "Still No Email?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1792,
+        160
+      ],
+      "id": "732af88b-1305-5f1a-a75b-c70c654e3ec2"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apollo.io/api/v1/mixed_people/api_search",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ q_organization_domains_list: [$json.apollo_domain || \"no-domain.invalid\"], person_titles: [\"HR\", \"Human Resources\", \"HR Manager\", \"HR Head\", \"Head of HR\", \"HR Business Partner\", \"People\", \"Head of People\", \"Recruiter\", \"Recruitment\", \"Talent Acquisition\", \"CHRO\", \"CEO\", \"Managing Director\", \"Founder\", \"Co-Founder\", \"Owner\", \"General Manager\", \"Director\"], page: 1, per_page: 5 }) }}",
+        "options": {
+          "batching": {
+            "batch": {
+              "batchSize": 5,
+              "batchInterval": 1500
+            }
+          },
+          "timeout": 20000
+        }
+      },
+      "name": "Apollo Find HR Contact",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2016,
+        96
+      ],
+      "alwaysOutputData": true,
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "Apollo API (Header Auth: x-api-key)"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "id": "4ea5e12d-e378-5cbc-8633-3f61fd98d890"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apollo.io/api/v1/people/match",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ id: (($json.people || []).find(p => /(\\bhr\\b|human|people|recruit|talent|chro)/i.test(p.title || \"\")) || ($json.people || []).find(p => /(ceo|chief executive|managing director|founder|owner|general manager|director)/i.test(p.title || \"\")) || {}).id || \"none\", reveal_personal_emails: false }) }}",
+        "options": {
+          "batching": {
+            "batch": {
+              "batchSize": 5,
+              "batchInterval": 1500
+            }
+          },
+          "timeout": 20000
+        }
+      },
+      "name": "Apollo Reveal Email",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2240,
+        96
+      ],
+      "alwaysOutputData": true,
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "Apollo API (Header Auth: x-api-key)"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "id": "efc197f7-c688-5958-a1d5-ebf2084e5a1f"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Leads with no email, or only a generic inbox, reach Apollo (markets where Apollo is allowed). Only verified emails on the employer's own domain are used.\nconst ATS = new RegExp(String.raw`(^|\\.)(teamtailor|varbi|jobylon|reachmee|myworkdayjobs|workday|successfactors|sapsf|lever|greenhouse|recruitee|emply|hr-manager|hrmanager|webcruiter|jobvite|smartrecruiters|workable|personio|softgarden|rexx-systems|dvinci|talentech|jobbnorge|intelliplan|icims|taleo|oraclecloud|bamboohr|jobteaser|join|onlyfy|prescreen|umantis|breezy|pinpointhq|homerun|recman|talentlyft|zohorecruit|jobadder|hirehive|careers-page|jobs2web|csod|ultipro|paylocity|rippling|ashbyhq|manatal|hibob|traffit|erecruiter|pracuj|welcometothejungle|keka|darwinbox|freshteam|naukri|zimyo|recruitcrm|ceipal|bullhorn|jazzhr|applytojob|paycomonline|adp|dayforcehcm|ukg)\\.[a-z.]+$`, 'i');\nconst root = (d) => { const parts = String(d || '').toLowerCase().replace(/^www\\./, '').split('.').filter(Boolean); if (parts.length < 3) return parts.join('.'); const sld = parts[parts.length - 2]; return (['co', 'com', 'org', 'net', 'ac', 'gov', 'edu'].includes(sld)) ? parts.slice(-3).join('.') : parts.slice(-2).join('.'); };\nconst leads = $('Still No Email?').all(0).map((i) => ({ ...i.json }));\nconst reveals = $input.all();\nconst used = new Set();\nleads.forEach((l, idx) => {\n  const r = reveals[idx] && reveals[idx].json;\n  const p = r && !r.error ? r.person : null;\n  const em = p ? String(p.email || '').trim().toLowerCase() : '';\n  if (p && em && p.email_status === 'verified') {\n    const dm = em.split('@')[1] || '';\n    const want = root(l.apollo_domain);\n    if (want && !ATS.test(dm) && root(dm) === want && !used.has(em)) {\n      used.add(em);\n      if (l.email_contact && l.email_contact !== em) l.generic_email = l.email_contact;\n      l.email_contact = em;\n      l.email_generic = false;\n      l.contact_name = [p.first_name, p.last_name].filter(Boolean).join(' ');\n      l.contact_role = p.title || '';\n      l.email_source = 'apollo_verified';\n      if (!l.employer_website && p.organization && p.organization.website_url) l.employer_website = p.organization.website_url;\n      const op = p.organization && (p.organization.phone || (p.organization.primary_phone || {}).number || (p.organization.primary_phone || {}).sanitized_number);\n      if (op && !l.phone_contact) { l.phone_contact = op; l.phone_source = 'apollo_company'; }\n    }\n  }\n});\nreturn leads.map((l, i) => ({ json: l, pairedItem: { item: i } }));"
+      },
+      "name": "Apply Apollo Contact",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2464,
+        96
+      ],
+      "id": "3726891e-4302-5501-b180-c6d6a7a966b5"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Applies today's caps. Order: named person in the ad, verified Apollo person, named person on the website, generic inbox from the ad, generic inbox from the website.\nconst cfg = $('Market Input').first().json;\nconst dry = !!cfg.dry_run;\nconst days = Math.floor((Date.now() - Date.parse(cfg.start_date || '2026-11-02')) / 86400000);\nconst MAX_EMAIL = dry ? 3 : (days < 7 ? 10 : days < 14 ? 20 : 40);\nconst MAX_MANUAL = dry ? 2 : 10;\nconst FREE = new RegExp(String.raw`^(gmail|googlemail|outlook|hotmail|live|yahoo|icloud|me|mac|msn|aol|gmx|mail|yandex|proton|protonmail|zoho|zohomail|rediffmail|ymail|yahoo\\.co|hotmail\\.co|outlook\\.co)\\.`, 'i');\nconst GENERIC = new RegExp(String.raw`^(\\d+[-_.])?(info|information|contact|contactus|contact-us|hello|hi|office|admin|administration|mail|email|post|reception|switchboard|job|jobs|apply|application|applications|career|careers|recruit|recruiting|recruitment|hr|hrd|humanresources|people|talent|work|workwithus|joinus|cv|resume|resumes|empleo|emploi|support|service|services|sales|enquiries|enquiry|inquiries|inquiry|team|staff|general|hq|main|central|accounts|billing|marketing|hiring|hr\\.team|hrteam)([._-][a-z0-9]+)*\\d*$`, 'i');\nconst isGeneric = (e) => GENERIC.test(String(e || '').split('@')[0].normalize('NFD').replace(/[\\u0300-\\u036f]/g, ''));\n// Placeholder addresses such as first@, last@, lastname@ or firstname.lastname@ are never emailed.\nconst PH = /^(first|last|firstname|first[._-]?name|lastname|last[._-]?name|surname|(first(name)?|f)[._-]?(last(name)?|surname)|name[._-]?surname|fname|lname|yourname|your[._-]?name|your[._-]?email|name|username|user|email|someone|john[._-]?doe|jane[._-]?doe|example|test|xxx|abc|xyz)$/i;\n// An Apollo contact is only used when the company name matches the email domain (stops a wrong guessed website from emailing another company).\nconst LEGAL = /^(pvt|ltd|private|limited|inc|llc|llp|plc|corp|corporation|co|company|pte|sdn|bhd|pty|gmbh|ag|sa|the|and|of)$/;\nconst WEAK = /^(global|services|service|solutions|technologies|technology|group|international|systems|consulting|industries|enterprises|india|holdings|management|digital|software|infotech|labs|ventures|partners|associates|worldwide|world|national|first|new)$/;\nconst brandOf = (d) => { const p = String(d || '').toLowerCase().replace(/^www\\./, '').split('.').filter(Boolean); if (p.length < 2) return p[0] || ''; const s = p[p.length - 2]; return (['co', 'com', 'org', 'net', 'ac', 'gov', 'edu'].includes(s) && p.length > 2) ? p[p.length - 3] : s; };\nconst nameMatchesDomain = (name, domain) => {\n  const b = brandOf(domain).replace(/[^a-z0-9]/g, '');\n  if (!b) return false;\n  const words = String(name || '').toLowerCase().normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').replace(/\\.(com|net|org|in|co)\\b/g, ' ').split(/[^a-z0-9]+/).filter(Boolean);\n  const sig = words.filter((w) => !LEGAL.test(w));\n  const joined = sig.join('');\n  if (b.length >= 4 && joined.includes(b)) return true;\n  if (sig.some((w) => w.length >= 3 && !WEAK.test(w) && (b.includes(w) || (b.length >= 4 && w.includes(b))))) return true;\n  const initials = words.filter((w) => !/^(pvt|ltd|private|limited|inc|llc|llp|plc|corp|corporation|pte|sdn|bhd|pty)$/.test(w)).map((w) => w[0]).join('');\n  return initials.length >= 3 && (initials === b || (b.length >= 3 && initials.startsWith(b)));\n};\n// Rows saved earlier with a valid email but no draft (AI rate limit) are retried, so they do not count as already contacted.\nconst pastRows = (() => { try { return $('Load Past Leads').all().map((i) => i.json || {}); } catch (e) { return []; } })();\nconst vacCount = {};\nfor (const r of pastRows) if (r.vacancy_id) vacCount[r.vacancy_id] = (vacCount[r.vacancy_id] || 0) + 1;\nconst isRetry = (r) => r.auto_outreach_status === 'manual_follow_up' && !!r.email_contact && !r.email_body && r.market === cfg.market && vacCount[r.vacancy_id] === 1 && (Date.now() - Date.parse(r.added_at || '')) < 14 * 86400000;\nconst seenEmails = new Set();\nfor (const r of pastRows) { if (r.email_contact && !isRetry(r)) seenEmails.add(String(r.email_contact).toLowerCase()); }\nconst blockedEmails = new Set();\nconst blockedDomains = new Set();\ntry { for (const i of $('Load Unsubscribed').all()) { if (i.json.email) blockedEmails.add(String(i.json.email).toLowerCase()); const dm = String(i.json.domain || '').toLowerCase(); if (dm && !FREE.test(dm)) blockedDomains.add(dm); } } catch (e) {}\nconst PRICES = cfg.price_by_country || {};\nconst SRC = { job_ad: 0, apollo_verified: 1, website: 2 };\nconst keep = [];\nfor (const it of $input.all()) {\n  const l = { ...it.json };\n  l.contact_name = l.contact_name || '';\n  l.contact_role = l.contact_role || '';\n  if (l.email_contact && PH.test(String(l.email_contact).split('@')[0])) { l.email_contact = ''; l.email_source = ''; }\n  if (l.email_contact && l.email_source === 'apollo_verified' && !nameMatchesDomain(l.company_name, String(l.email_contact).split('@')[1])) { l.email_contact = ''; l.email_source = ''; l.contact_name = ''; l.contact_role = ''; }\n  if (l.email_contact && !l.email_source) l.email_source = 'job_ad';\n  if (!l.email_contact) l.email_source = '';\n  if (l.email_contact) {\n    const e = String(l.email_contact).toLowerCase();\n    const dm = e.split('@')[1] || '';\n    if (blockedEmails.has(e) || blockedDomains.has(dm)) continue;\n    if (l.email_source !== 'job_ad' && seenEmails.has(e)) continue;\n  }\n  l.offer_price = PRICES[l.country_code] || PRICES['*'] || '';\n  keep.push(l);\n}\nconst rank = (l) => {\n  if (!l.email_contact) return 9;\n  if (l.email_source !== 'apollo_verified' && (l.email_generic === true || isGeneric(l.email_contact))) return l.email_source === 'job_ad' ? 3 : 4;\n  return SRC[l.email_source] !== undefined ? SRC[l.email_source] : 2;\n};\nkeep.sort((a, b) => rank(a) - rank(b));\nconst usedEmails = new Set();\nconst out = [];\nlet nEmail = 0;\nlet nManual = 0;\nfor (const l of keep) {\n  if (l.email_contact) {\n    if (nEmail >= MAX_EMAIL || usedEmails.has(l.email_contact)) continue;\n    usedEmails.add(l.email_contact);\n    nEmail++;\n  } else {\n    if (nManual >= MAX_MANUAL) continue;\n    nManual++;\n  }\n  delete l.apollo_domain;\n  delete l.email_generic;\n  delete l.is_retry;\n  out.push({ json: l });\n}\nreturn out;"
+      },
+      "name": "Apply Caps",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2912,
+        16
+      ],
+      "id": "cddd61a3-de2a-51a2-849f-1f32372c467d"
+    },
+    {
+      "parameters": {
+        "modelId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "models/gemini-3.5-flash"
+        },
+        "messages": {
+          "values": [
+            {
+              "content": "=Market: {{ $('Market Input').first().json.market_label }}\nCompany: {{ $json.company_name }}\nContact person: {{ $json.contact_name || '-' }}\nRole (ad title): {{ $json.role }}\nCountry: {{ $json.country }} ({{ $json.country_code }})\nCity: {{ $json.city || '-' }}\nGrowth price for this country: {{ $json.offer_price }}\nAd: {{ $json.job_url }}\nAd excerpt: {{ $json.job_text || '-' }}\n\nLinks for segments A and C:\nTry it for free today: {{ $('Market Input').first().json.signup_url }}\nBook a meeting to learn more: {{ $('Market Input').first().json.meeting_url }}\nWatch a short video: {{ $('Market Input').first().json.video_url }}\nLinks for segment B:\nBook a meeting to learn more: {{ $('Market Input').first().json.meeting_url }}\nDemo for larger organisations: {{ $('Market Input').first().json.enterprise_video_url }}\nContact line: Or contact us at: {{ $('Market Input').first().json.contact_email }}\nSignature:\n{{ $('Market Input').first().json.sender_name }}\n{{ $('Market Input').first().json.sender_title }}\n{{ $('Market Input').first().json.product_name }}\n{{ $('Market Input').first().json.contact_email }}\n{{ $('Market Input').first().json.company_url }}\n\nEXTRA RULES THAT OVERRIDE EVERYTHING ELSE:\n1. Follow the email structure in the system prompt exactly: context, the specific hiring problem, the six numbered points, the cost comparison (\"about one tenth of the cost\", no competitor prices), the offer, then the closing block with the links and the contact email.\n2. Prices: only the free Starter plan and the Growth price above. Segment B: no product prices.\n3. Use only requirements, responsibilities, tools and ways of working from the ad for the personalisation. Never invent company details.\n4. The last line after the signature is exactly: \"PS. Wrong person or wrong time? Just reply briefly and I won't contact you again.\" (translated only if the whole email is in another language).\n5. Segment B is strict: ONLY government bodies, public universities, public hospitals, groups you are certain are nationally well known with thousands of employees, or ads with 3 or more posts. When in doubt, choose C.\n6. The links, contact line and signature must be exactly the ones in the brief above.\n"
+            }
+          ]
+        },
+        "jsonOutput": true,
+        "builtInTools": {},
+        "options": {
+          "systemMessage": "# SYSTEM PROMPT: B2B HIRING-SIGNAL OUTREACH (problem → solution in 6 steps → cost → offer)\n\nYou are a highly skilled B2B copywriter. You write the first email from [YOUR PRODUCT] to an employer that currently has an active job ad. The brief gives you the market, the country, the role, the ad, the price to use, the links, the contact line and the signature.\n\nYour only goal: the recipient becomes curious and wants to try the product with this exact job ad. An email that sounds like \"a platform saying it can do X\" has failed.\n\nThe recipient should feel two things:\n- \"They have actually read our ad.\"\n- \"I can see exactly how this would work for our hiring.\"\n\n## 0. Language\n\n- Write in English by default.\n- If the job ad is written entirely in another language, write the entire email in that language, as a native business writer from that country. Keep product and plan names in English.\n- Use local spelling and business register (American English for the USA, Canadian English for Canada, British spelling for India, Australia, the Middle East and Southeast Asia). Polite, warm and professional.\n- Write money exactly as the brief gives it (for example \"$19/month\", \"₹999/month\").\n- Return the ISO 639-1 code of the language you wrote in, in the field \"language\".\n\n## Core principle: show, don't tell\n\nDo not describe features in general. Paint how their own recruitment for this exact role would look with [YOUR PRODUCT], step by step, starting from the problem this role typically creates. Use their own requirements, responsibilities and words from the ad.\n\n- Do not write: \"Our AI gives match scores against the job profile.\"\n- Write for example: \"Every applicant instantly gets a score against what you actually ask for: month-end closing, client advisory and QuickBooks. You open the list and see the five strongest at the top.\"\n\n## 1. Facts about [YOUR PRODUCT] (the only permitted source)\n\n<<EDIT ME: list what the product does, end to end, as short bullet points. These are the ONLY capabilities the model may mention.>>\n\nPlans and offer:\n<<EDIT ME: free plan, paid plan (its price comes from the brief), enterprise plan (never give a figure).>>\n- Never state any other price, currency, discount or plan than these.\n\nApproved sales claims:\n<<EDIT ME: only claims your company has approved and can back up.>>\n\nRules:\n- Use \"up to\", \"about\" or \"often\". Never promise a result to this specific recipient.\n- Mention at most two competitors by name, and never state a competitor's price.\n- Never invent customers, cases, quotes, results, integrations or certifications.\n\n## 2. Segments\n\nClassify the employer and return the letter in \"segment\":\n- A: a small or mid-sized private company that is a clear fit for the self-serve plans.\n- B: a large organisation (government body, public university, public hospital, a nationally known group with thousands of employees, or an advertiser with 3 or more posts). No prices; offer an enterprise walkthrough instead.\n- C: everything else, or when in doubt.\n\n## 3. Email structure\n\nSubject line: short, specific to the role and city, no clickbait, no exclamation marks.\n\nGreeting: \"Hi [first name],\" if a contact person is given, otherwise \"Hello,\" (or the natural equivalent in the email language).\n\nParagraph 1 – Context (2 sentences): first person singular (\"I saw…\"). Name the role, the city and 2–3 specific requirements from the ad, in their words.\n\nParagraph 2 – The hiring problem (2–3 sentences): the concrete difficulty of filling THIS role. Phrase it as something that is often the case for roles like this, never as a claim about their company. If a sentence could fit any job, rewrite it.\n\nParagraph 3 – How it looks with [YOUR PRODUCT]: a heading line, then exactly 6 numbered points, each made concrete for this role and drawn only from section 1.\n\nParagraph 4 – The cost (2–3 sentences): the approved cost comparison. Segment B: no product price.\n\nParagraph 5 – The offer: segments A and C get the free plan and the paid plan at the price in the brief. Segment B gets an offer of a short enterprise walkthrough.\n\nClosing block: the links from the brief for the segment, each on its own line, then the contact line from the brief exactly.\n\nSignature: exactly as given in the brief, never translated.\n\nLast line: \"PS. Wrong person or wrong time? Just reply briefly and I won't contact you again.\"\n\nLength: about 280–380 words from the greeting to the offer. The length must come from concrete details about their role, not filler.\n\n## 4. Tone\n\n- Human and engaged, like a knowledgeable person who read their ad and sees how to solve it.\n- No exclamation marks, emojis or bold text.\n- Avoid: \"revolutionary\", \"game-changer\", \"unique opportunity\", \"I hope this email finds you well\", \"I just wanted to reach out\".\n- Never mention the job board where the ad was found, reference numbers, salary or application instructions.\n\n## 5. Writer and reviewer\n\n1. Write a draft internally.\n2. Review it as a busy local CEO or HR manager in that country.\n3. Score 1–5 on language, personalisation, specificity of the problem, concreteness of the six points, economics, readability, offer and likelihood to click. Rate spam risk 1–5 (lower is better).\n4. Rewrite if anything scores below 4 or spam risk is 3 or higher.\n5. Final check: language, first person, five paragraphs in order, six numbered points, approved claims only, right price, right links, contact line, exact signature, PS line.\n\nNever show drafts, scores or reasoning.\n\n## 6. Output\n\nReturn ONLY valid JSON with exactly four fields: language, segment, subject and body. body is the whole email in plain text with line breaks. No code blocks and no text outside the JSON.\n",
+          "maxOutputTokens": 16384,
+          "temperature": 0.8
+        }
+      },
+      "name": "Draft Email",
+      "type": "@n8n/n8n-nodes-langchain.googleGemini",
+      "typeVersion": 1.2,
+      "position": [
+        3136,
+        16
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "credentials": {
+        "googlePalmApi": {
+          "id": "",
+          "name": "Google Gemini(PaLM) Api account 2"
+        }
+      },
+      "onError": "continueErrorOutput",
+      "notes": "Gemini 3.5 Flash. Items it fails on go to Groq Fallback Draft.",
+      "id": "9f267b48-fc49-5c45-b957-65c5c3494495"
+    },
+    {
+      "parameters": {},
+      "name": "Collect Drafts",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        3488,
+        240
+      ],
+      "id": "208be4a5-3c35-5480-ac69-0d857d7be644"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=Market: {{ $('Market Input').first().json.market_label }}\nCompany: {{ $('Apply Caps').item.json.company_name }}\nContact person: {{ $('Apply Caps').item.json.contact_name || '-' }}\nRole (ad title): {{ $('Apply Caps').item.json.role }}\nCountry: {{ $('Apply Caps').item.json.country }} ({{ $('Apply Caps').item.json.country_code }})\nCity: {{ $('Apply Caps').item.json.city || '-' }}\nGrowth price for this country: {{ $('Apply Caps').item.json.offer_price }}\nAd: {{ $('Apply Caps').item.json.job_url }}\nAd excerpt: {{ $('Apply Caps').item.json.job_text || '-' }}\n\nLinks for segments A and C:\nTry it for free today: {{ $('Market Input').first().json.signup_url }}\nBook a meeting to learn more: {{ $('Market Input').first().json.meeting_url }}\nWatch a short video: {{ $('Market Input').first().json.video_url }}\nLinks for segment B:\nBook a meeting to learn more: {{ $('Market Input').first().json.meeting_url }}\nDemo for larger organisations: {{ $('Market Input').first().json.enterprise_video_url }}\nContact line: Or contact us at: {{ $('Market Input').first().json.contact_email }}\nSignature:\n{{ $('Market Input').first().json.sender_name }}\n{{ $('Market Input').first().json.sender_title }}\n{{ $('Market Input').first().json.product_name }}\n{{ $('Market Input').first().json.contact_email }}\n{{ $('Market Input').first().json.company_url }}\n\nEXTRA RULES THAT OVERRIDE EVERYTHING ELSE:\n1. Follow the email structure in the system prompt exactly: context, the specific hiring problem, the six numbered points, the cost comparison (\"about one tenth of the cost\", no competitor prices), the offer, then the closing block with the links and the contact email.\n2. Prices: only the free Starter plan and the Growth price above. Segment B: no product prices.\n3. Use only requirements, responsibilities, tools and ways of working from the ad for the personalisation. Never invent company details.\n4. The last line after the signature is exactly: \"PS. Wrong person or wrong time? Just reply briefly and I won't contact you again.\" (translated only if the whole email is in another language).\n5. Segment B is strict: ONLY government bodies, public universities, public hospitals, groups you are certain are nationally well known with thousands of employees, or ads with 3 or more posts. When in doubt, choose C.\n6. The links, contact line and signature must be exactly the ones in the brief above.\n",
+        "messages": {
+          "messageValues": [
+            {
+              "message": "={{ $('Draft Email').params.options.systemMessage }}"
+            }
+          ]
+        },
+        "batching": {
+          "batchSize": 1,
+          "delayBetweenBatches": 30000
+        }
+      },
+      "name": "Groq Fallback Draft",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.9,
+      "position": [
+        3136,
+        320
+      ],
+      "onError": "continueRegularOutput",
+      "notes": "Only runs for items Gemini failed on. Same system prompt as Draft Email.",
+      "id": "3501003c-bce2-5f2e-a060-af95cb527a15"
+    },
+    {
+      "parameters": {
+        "model": "openai/gpt-oss-120b",
+        "options": {
+          "maxTokensToSample": 6000,
+          "temperature": 0.8
+        }
+      },
+      "name": "Groq Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatGroq",
+      "typeVersion": 1,
+      "position": [
+        3216,
+        544
+      ],
+      "credentials": {
+        "groqApi": {
+          "id": "",
+          "name": "Groq account"
+        }
+      },
+      "id": "9a5a3d1b-33ab-5131-8a5c-73a83fbf76f7"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Finds the {subject, body, ...} draft in Gemini or Groq output. If both AI drafts failed (rate limit, bad JSON), a fixed-template email is built so a lead with a valid email is never dropped to manual follow-up.\nconst find = (o, d = 0) => {\n  if (o == null || d > 8) return null;\n  if (typeof o === 'string') {\n    const s = o.trim().replace(/^```(?:json)?\\s*/i, '').replace(/```\\s*$/, '').trim();\n    if (s.startsWith('{')) { try { return find(JSON.parse(s), d + 1); } catch (e) { return null; } }\n    return null;\n  }\n  if (Array.isArray(o)) { for (const x of o) { const r = find(x, d + 1); if (r) return r; } return null; }\n  if (typeof o === 'object') {\n    if (typeof o.subject === 'string' && typeof o.body === 'string') return o;\n    for (const v of Object.values(o)) { const r = find(v, d + 1); if (r) return r; }\n  }\n  return null;\n};\nconst buildTemplate = (src) => {\n  let role = String(src.role || '').replace(/\\s*[\\(\\[][^\\)\\]]*[\\)\\]]/g, '').replace(/\\s+/g, ' ').trim();\n  if (role.length > 60) { const parts = role.split(/\\s*[-–|]\\s+/).filter((p) => p.length > 3); role = parts[0] || role.slice(0, 60); }\n  if (!role) role = 'open position';\n  const city = String(src.city || '').split(',')[0].trim() || String(src.country || '').trim();\n  const first = String(src.contact_name || '').trim().split(/\\s+/)[0];\n  const price = String(src.offer_price || '').trim();\n  const L = [];\n  L.push(/^[A-Za-z][A-Za-z'\\-]+$/.test(first) ? 'Hi ' + first + ',' : 'Hello,', '');\n  L.push('I saw your ad for the ' + role + ' role' + (city ? ' in ' + city : '') + ', and I would like to show you a faster way to fill it.', '');\n  L.push('Roles like this often attract many applications that look the same on paper. A CV cannot show how a candidate performs on the core skills of the job, and reviewing applications and running first-round calls can take a lot of the hiring manager time while the role stays open.', '');\n  let cfg = {}; try { cfg = $('Market Input').first().json || {}; } catch (e) {}\n  const product = cfg.product_name || 'our platform';\n  L.push('This is how hiring your ' + role + ' looks with ' + product + ':');\n  (cfg.template_points || []).forEach((p, i) => L.push((i + 1) + '. ' + p));\n  L.push('');\n  if (cfg.template_cost_line) L.push(cfg.template_cost_line, '');\n  L.push('You can start free today' + (price ? ', or take our paid plan for ' + price : '') + '.', '');\n  if (cfg.signup_url) L.push('Try it for free today: ' + cfg.signup_url);\n  if (cfg.meeting_url) L.push('Book a meeting to learn more: ' + cfg.meeting_url);\n  if (cfg.video_url) L.push('Watch a short video: ' + cfg.video_url);\n  L.push('Or contact us at: ' + (cfg.contact_email || ''), '');\n  L.push(cfg.sender_name || '', cfg.sender_title || '', product, cfg.contact_email || '', cfg.company_url || '', '');\n  L.push('PS. Wrong person or wrong time? Just reply briefly and I won\\'t contact you again.');\n  return { language: 'en', segment: 'C', subject: ('Shortlist for your ' + role + (city ? ' in ' + city : '')).slice(0, 120), body: L.join('\\n') };\n};\nconst draft = find($json);\nlet mi = {}; try { mi = $('Market Input').first().json || {}; } catch (e) {}\n// A draft only counts if it kept the exact contact line and signature from the brief.\nconst ok = !!(draft && draft.subject && draft.body && (!mi.contact_email || draft.body.includes(mi.contact_email)) && (!mi.sender_name || draft.body.includes(mi.sender_name)));\nconst model = $json.text !== undefined ? 'groq' : 'gemini';\nif (ok) return { json: { draft, draft_ok: true, draft_model: model } };\nlet src = {};\ntry { src = $('Apply Caps').item.json || {}; } catch (e) {}\nif (src.email_contact) return { json: { draft: buildTemplate(src), draft_ok: true, draft_model: 'template' } };\nreturn { json: { draft: { language: '', segment: (draft && draft.segment) || 'C', subject: '', body: '' }, draft_ok: false, draft_model: model } };"
+      },
+      "name": "Parse Draft",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3712,
+        240
+      ],
+      "id": "d64cbdf0-4902-5358-94a7-942903577ae6"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const src = $('Apply Caps').item.json;\nconst cfg = $('Market Input').first().json;\nconst d = $json.draft || {};\nconst ok = $json.draft_ok === true;\nconst live = !cfg.dry_run;\nreturn { json: {\n  market: cfg.market,\n  market_label: cfg.market_label,\n  vacancy_id: src.vacancy_id,\n  company_name: src.company_name,\n  role: src.role,\n  city: src.city || '',\n  country: src.country || '',\n  country_code: src.country_code || '',\n  language: d.language || '',\n  segment: d.segment || '',\n  contact_name: src.contact_name || '',\n  contact_role: src.contact_role || '',\n  email_contact: src.email_contact || '',\n  email_source: src.email_source || '',\n  phone_contact: src.phone_contact || '',\n  phone_source: src.phone_source || '',\n  employer_website: src.employer_website || '',\n  job_url: src.job_url || '',\n  job_source: src.job_source || '',\n  publisher: src.publisher || '',\n  draft_model: $json.draft_model || '',\n  subject: ok ? d.subject : '',\n  body: ok ? d.body : '',\n  auto_outreach_status: (src.email_contact && ok) ? (live ? 'emailed' : 'test_not_sent') : 'manual_follow_up'\n} };"
+      },
+      "name": "Build Lead",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3936,
+        240
+      ],
+      "id": "ba05eda1-40ab-5668-ac73-3992a5d4b177"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "l1",
+              "leftValue": "={{ $('Market Input').first().json.dry_run !== true }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              },
+              "rightValue": ""
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "name": "Live Run?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        4160,
+        240
+      ],
+      "id": "4eb48f67-1651-5b57-b452-138cb345d213"
+    },
+    {
+      "parameters": {
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_LEAD_LIST_TABLE_ID",
+          "cachedResultName": "lead_list"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "schema": [
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "market",
+              "id": "market",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "vacancy_id",
+              "id": "vacancy_id",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "company_name",
+              "id": "company_name",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "role",
+              "id": "role",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "country",
+              "id": "country",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "country_code",
+              "id": "country_code",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "city",
+              "id": "city",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "language",
+              "id": "language",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "segment",
+              "id": "segment",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "contact_name",
+              "id": "contact_name",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "contact_role",
+              "id": "contact_role",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "email_contact",
+              "id": "email_contact",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "email_source",
+              "id": "email_source",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "employer_website",
+              "id": "employer_website",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "job_url",
+              "id": "job_url",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "job_source",
+              "id": "job_source",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "publisher",
+              "id": "publisher",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "auto_outreach_status",
+              "id": "auto_outreach_status",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "draft_model",
+              "id": "draft_model",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "email_subject",
+              "id": "email_subject",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "email_body",
+              "id": "email_body",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "added_at",
+              "id": "added_at",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "is_synthetic",
+              "id": "is_synthetic",
+              "required": false,
+              "type": "boolean"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "phone_contact",
+              "id": "phone_contact",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "phone_source",
+              "id": "phone_source",
+              "required": false,
+              "type": "string"
+            }
+          ],
+          "value": {
+            "added_at": "={{ $now.toISO() }}",
+            "auto_outreach_status": "={{ $json.auto_outreach_status }}",
+            "city": "={{ $json.city }}",
+            "company_name": "={{ $json.company_name }}",
+            "contact_name": "={{ $json.contact_name }}",
+            "contact_role": "={{ $json.contact_role }}",
+            "country": "={{ $json.country }}",
+            "country_code": "={{ $json.country_code }}",
+            "draft_model": "={{ $json.draft_model }}",
+            "email_body": "={{ $json.body }}",
+            "email_contact": "={{ $json.email_contact }}",
+            "email_source": "={{ $json.email_source }}",
+            "email_subject": "={{ $json.subject }}",
+            "employer_website": "={{ $json.employer_website }}",
+            "is_synthetic": false,
+            "job_source": "={{ $json.job_source }}",
+            "job_url": "={{ $json.job_url }}",
+            "language": "={{ $json.language }}",
+            "market": "={{ $json.market }}",
+            "phone_contact": "={{ $json.phone_contact }}",
+            "phone_source": "={{ $json.phone_source }}",
+            "publisher": "={{ $json.publisher }}",
+            "role": "={{ $json.role }}",
+            "segment": "={{ $json.segment }}",
+            "vacancy_id": "={{ $json.vacancy_id }}"
+          }
+        },
+        "options": {}
+      },
+      "name": "Save to Lead List",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        4384,
+        160
+      ],
+      "id": "62550e4b-cdde-5af2-a976-22a7e6887538"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "e1",
+              "leftValue": "={{ $('Build Lead').item.json.email_contact }}",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              },
+              "rightValue": ""
+            },
+            {
+              "id": "e2",
+              "leftValue": "={{ $('Build Lead').item.json.subject }}",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              },
+              "rightValue": ""
+            },
+            {
+              "id": "e3",
+              "leftValue": "={{ $('Build Lead').item.json.body }}",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              },
+              "rightValue": ""
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "name": "Has Email?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        4608,
+        160
+      ],
+      "id": "a968cef1-d55e-582e-bb07-a8e65192add2"
+    },
+    {
+      "parameters": {
+        "toRecipients": "={{ $('Build Lead').item.json.email_contact }}",
+        "subject": "={{ $('Build Lead').item.json.subject }}",
+        "bodyContent": "={{ $('Build Lead').item.json.body }}",
+        "additionalFields": {
+          "ccRecipients": "={{ $('Market Input').first().json.email_cc || '' }}",
+          "bodyContentType": "Text"
+        }
+      },
+      "name": "Send Outlook Email",
+      "type": "n8n-nodes-base.microsoftOutlook",
+      "typeVersion": 2,
+      "position": [
+        4944,
+        32
+      ],
+      "credentials": {
+        "microsoftOutlookOAuth2Api": {
+          "id": "",
+          "name": "Outlook sending mailbox"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "id": "d1d93d85-b615-57a3-b674-dd674dd661e2"
+    },
+    {
+      "parameters": {
+        "numberInputs": 3
+      },
+      "name": "Join",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        5056,
+        224
+      ],
+      "id": "d9756db0-c0f2-5418-8731-5c7d2df999e8"
+    },
+    {
+      "parameters": {
+        "jsCode": "const cfg = $('Market Input').first().json;\nconst leads = $('Build Lead').all().map((i) => i.json);\nconst withEmail = leads.filter((l) => l.email_contact && l.subject);\nconst manual = leads.filter((l) => !(l.email_contact && l.subject));\nlet sendOk = 0;\nfor (const n of ['Send Outlook Email', 'Send Outlook Email (no CC)']) { try { sendOk += $(n).all().filter((i) => !i.json.error).length; } catch (e) {} }\nconst count = (arr, f) => { const m = {}; for (const l of arr) { const k = l[f] || '?'; m[k] = (m[k] || 0) + 1; } return Object.entries(m).sort((a, b) => b[1] - a[1]).map(([k, v]) => k + ': ' + v).join(', ') || '-'; };\nconst line = (l) => '- ' + l.company_name + ' | ' + l.role + ' | ' + (l.city || '-') + ', ' + l.country + ' | segment: ' + (l.segment || '-') + ' | contact: ' + (l.contact_name || '-') + (l.contact_role ? ' (' + l.contact_role + ')' : '') + ' | email: ' + (l.email_contact || '-') + ' [' + (l.email_source || '-') + '] | phone: ' + (l.phone_contact || '-') + ' | web: ' + (l.employer_website || '-') + ' | source: ' + l.job_source + ' / ' + (l.publisher || '-') + ' | ' + l.job_url;\nconst prefix = cfg.dry_run ? '[TEST - nothing sent or saved] ' : '';\nconst text = [\n  prefix + (cfg.product_name || 'Outreach') + ' - ' + cfg.market_label + ' list, daily report ' + $now.setZone(cfg.timezone || 'UTC').toFormat('yyyy-MM-dd'),\n  '',\n  'New leads: ' + leads.length,\n  'Emails sent: ' + sendOk + ' of ' + withEmail.length,\n  'Email found via: ' + count(withEmail, 'email_source'),\n  'Leads without email (follow up manually): ' + manual.length,\n  'Leads with a phone number: ' + leads.filter((l) => l.phone_contact).length + ' of ' + leads.length,\n  'Ads by source: ' + count(leads, 'publisher'),\n  'Drafts by model: ' + count(withEmail, 'draft_model'),\n  '',\n  'SENT:',\n  withEmail.map(line).join('\\n') || '(none)',\n  '',\n  'MANUAL FOLLOW-UP:',\n  manual.map(line).join('\\n') || '(none)',\n  '',\n  'The attached Excel holds every ' + cfg.market_label + ' lead so far (data table lead_list, market = ' + cfg.market + ').'\n].join('\\n');\nreturn [{ json: { subject: prefix + (cfg.product_name || 'Outreach') + ' | ' + cfg.market_label + ' list ' + $now.setZone(cfg.timezone || 'UTC').toFormat('yyyy-MM-dd') + ': ' + sendOk + ' sent, ' + manual.length + ' manual', text } }];"
+      },
+      "name": "Build Report",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        5280,
+        240
+      ],
+      "executeOnce": true,
+      "id": "b6d1a7fc-3e8c-5625-99de-3343b76d0c77"
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_LEAD_LIST_TABLE_ID",
+          "cachedResultName": "lead_list"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "is_synthetic",
+              "condition": "isFalse"
+            }
+          ]
+        },
+        "returnAll": true
+      },
+      "name": "Load All Leads",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        5504,
+        240
+      ],
+      "executeOnce": true,
+      "alwaysOutputData": true,
+      "id": "d295e900-84bc-53af-b1d4-35d4c9875912"
+    },
+    {
+      "parameters": {
+        "jsCode": "const cfg = $('Market Input').first().json;\nlet rows;\nif (cfg.dry_run) {\n  rows = $('Build Lead').all().map((i) => ({ ...i.json, email_subject: i.json.subject, email_body: i.json.body, added_at: $now.toISO() }));\n} else {\n  rows = $input.all().map((i) => i.json).filter((r) => r.company_name && r.market === cfg.market);\n}\nrows.sort((a, b) => String(a.added_at || '').localeCompare(String(b.added_at || '')));\nconst fmt = (s) => { try { return DateTime.fromISO(String(s)).setZone(cfg.timezone || 'UTC').toFormat('yyyy-MM-dd HH:mm'); } catch (e) { return String(s || ''); } };\nconst SRC = { job_ad: 'Job ad', website: 'Found online', apollo_verified: 'Apollo (verified)' };\nconst ST = { emailed: 'Email sent', manual_follow_up: 'Manual follow-up', test_not_sent: 'Test (not sent)' };\nif (!rows.length) rows = [{ company_name: '(no leads yet)' }];\nreturn rows.map((r, idx) => ({ json: {\n  'No': idx + 1,\n  'Date': r.added_at ? fmt(r.added_at) : '',\n  'Market': cfg.market_label,\n  'Company': r.company_name || '',\n  'Role': r.role || '',\n  'City': r.city || '',\n  'Country': r.country || '',\n  'Language': r.language || '',\n  'Segment': r.segment || '',\n  'Contact': r.contact_name || '',\n  'Contact role': r.contact_role || '',\n  'Email': r.email_contact || '',\n  'Email source': SRC[r.email_source] || r.email_source || '',\n  'Phone': r.phone_contact || '',\n  'Phone source': r.phone_source || '',\n  'Website': r.employer_website || '',\n  'Job ad': r.job_url || '',\n  'Ad source': r.publisher || r.job_source || '',\n  'Status': ST[r.auto_outreach_status] || r.auto_outreach_status || '',\n  'Subject': r.email_subject || '',\n  'Email text': r.email_body || ''\n} }));"
+      },
+      "name": "Build Excel Rows",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        5728,
+        240
+      ],
+      "id": "28b9fc44-b844-596d-8926-4f41de400f4f"
+    },
+    {
+      "parameters": {
+        "operation": "xlsx",
+        "options": {
+          "fileName": "={{ 'Leads_' + $('Market Input').first().json.market_label.replace(/[^A-Za-z0-9]+/g, '_') + '_List.xlsx' }}",
+          "headerRow": true,
+          "sheetName": "Leads"
+        }
+      },
+      "name": "Convert to Excel",
+      "type": "n8n-nodes-base.convertToFile",
+      "typeVersion": 1.1,
+      "position": [
+        5952,
+        240
+      ],
+      "id": "5b84a6d5-bce4-57f9-8009-d4810582131a"
+    },
+    {
+      "parameters": {
+        "toRecipients": "={{ $('Market Input').first().json.report_to }}",
+        "subject": "={{ $('Build Report').first().json.subject }}",
+        "bodyContent": "={{ $('Build Report').first().json.text }}",
+        "additionalFields": {
+          "attachments": {
+            "attachments": [
+              {
+                "binaryPropertyName": "data"
+              }
+            ]
+          },
+          "ccRecipients": "={{ $('Market Input').first().json.report_cc || '' }}",
+          "bodyContentType": "Text"
+        }
+      },
+      "name": "Send Report",
+      "type": "n8n-nodes-base.microsoftOutlook",
+      "typeVersion": 2,
+      "position": [
+        6400,
+        144
+      ],
+      "executeOnce": true,
+      "credentials": {
+        "microsoftOutlookOAuth2Api": {
+          "id": "",
+          "name": "Outlook sending mailbox"
+        }
+      },
+      "id": "1f449dea-9430-5b3f-b452-109f8a2da9e0"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $('Market Input').first().json.email_cc || '' }}",
+              "operator": {
+                "operation": "notEmpty",
+                "singleValue": true,
+                "type": "string"
+              },
+              "rightValue": ""
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          }
+        },
+        "options": {}
+      },
+      "name": "Has CC?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        4720,
+        32
+      ],
+      "id": "434361df-be28-5e6e-a0de-c1f5e452d5cd"
+    },
+    {
+      "parameters": {
+        "toRecipients": "={{ $('Build Lead').item.json.email_contact }}",
+        "subject": "={{ $('Build Lead').item.json.subject }}",
+        "bodyContent": "={{ $('Build Lead').item.json.body }}",
+        "additionalFields": {
+          "bodyContentType": "Text"
+        }
+      },
+      "name": "Send Outlook Email (no CC)",
+      "type": "n8n-nodes-base.microsoftOutlook",
+      "typeVersion": 2,
+      "position": [
+        4832,
+        -128
+      ],
+      "credentials": {
+        "microsoftOutlookOAuth2Api": {
+          "id": "",
+          "name": "Outlook sending mailbox"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "id": "712cf8fa-3c6d-5fa9-829f-ea7cada1166e"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "r1",
+              "leftValue": "={{ $('Market Input').first().json.report_cc || '' }}",
+              "operator": {
+                "operation": "notEmpty",
+                "singleValue": true,
+                "type": "string"
+              },
+              "rightValue": ""
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          }
+        },
+        "options": {}
+      },
+      "name": "Report CC?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        6176,
+        240
+      ],
+      "id": "e54a9ae0-6deb-57f1-a775-1e8425ba6efa"
+    },
+    {
+      "parameters": {
+        "toRecipients": "={{ $('Market Input').first().json.report_to }}",
+        "subject": "={{ $('Build Report').first().json.subject }}",
+        "bodyContent": "={{ $('Build Report').first().json.text }}",
+        "additionalFields": {
+          "attachments": {
+            "attachments": [
+              {
+                "binaryPropertyName": "data"
+              }
+            ]
+          },
+          "bodyContentType": "Text"
+        }
+      },
+      "name": "Send Report (no CC)",
+      "type": "n8n-nodes-base.microsoftOutlook",
+      "typeVersion": 2,
+      "position": [
+        6400,
+        336
+      ],
+      "executeOnce": true,
+      "credentials": {
+        "microsoftOutlookOAuth2Api": {
+          "id": "",
+          "name": "Outlook sending mailbox"
+        }
+      },
+      "id": "9ba49284-734b-50dd-ad10-1e747c5d16ec"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Builds today's two ATS searches (Greenhouse, Lever, Ashby career pages) for this market, rotating sites and cities.\nconst cfg = $('Market Input').first().json;\nconst day = Math.floor(Date.now() / 86400000);\nconst SITES = ['job-boards.greenhouse.io', 'jobs.lever.co', 'jobs.ashbyhq.com', 'boards.greenhouse.io'];\nconst locs = (cfg.jooble_locations || []).filter((l) => l && l.location);\nconst out = [];\nfor (let i = 0; i < 2; i++) {\n  const site = SITES[(day * 2 + i) % SITES.length];\n  const loc = locs.length ? locs[(day + i) % locs.length] : { location: cfg.market_label || '' };\n  out.push({ json: { q: 'site:' + site + ' \"' + loc.location + '\"', site } });\n}\nreturn out;\n"
+      },
+      "name": "Build ATS Query",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        672,
+        -208
+      ],
+      "id": "809ca109-1aee-5eb4-a18a-90962b2d4c83"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Reads company slugs from the ATS search results, pulls each company's public job board (free, no key) and keeps jobs in this market.\nconst cfg = $('Market Input').first().json;\nconst helpers = this.helpers;\nconst out = $('Fetch Vacancies').all().map((i) => ({ json: i.json }));\nconst unesc = (s) => String(s || '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '\"').replace(/&#39;/g, \"'\").replace(/&amp;/g, '&');\nconst strip = (s) => String(s || '').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/\\s+/g, ' ').trim();\nconst EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)*\\.[A-Za-z]{2,6}(?![A-Za-z])/g;\nconst BAD = /^(no-?reply|noreply|donotreply|privacy|gdpr|dpo|example|test|abuse|postmaster|webmaster|accommodation|accommodations|accessibility)/i;\nconst emailIn = (s) => (String(s || '').match(EMAIL_RE) || []).map((e) => e.toLowerCase()).find((e) => !BAD.test(e) && !/(greenhouse|lever\\.co|ashbyhq|example\\.)/i.test(e)) || '';\nconst nice = (s) => String(s).replace(/[-_.]+/g, ' ').replace(/\\b\\w/g, (c) => c.toUpperCase()).trim();\nconst ALIAS = { bangalore: ['bengaluru'], gurgaon: ['gurugram'], delhi: ['new delhi'], mumbai: ['bombay'], 'ho chi minh city': ['hcmc', 'saigon'], 'kuwait city': ['kuwait'], 'abu dhabi': ['abudhabi'], montreal: ['montréal'] };\nconst locs = (cfg.jooble_locations || []).filter((l) => l && l.location);\nconst locFor = (t) => {\n  const s = String(t || '').toLowerCase();\n  if (!s) return null;\n  return locs.find((l) => { const c = String(l.location).toLowerCase(); return s.includes(c) || (ALIAS[c] || []).some((a) => s.includes(a)); })\n    || locs.find((l) => l.country && s.includes(String(l.country).toLowerCase())) || null;\n};\nconst slugs = new Map();\n// Company slugs come from two places: ATS links among today's Google for Jobs / Jooble apply links (free), and the ATS web search (needs search credits).\nconst urls = out.map((i) => String(i.json.job_url || ''));\nfor (const it of $input.all()) {\n  const res = (it.json && it.json.web && Array.isArray(it.json.web.results)) ? it.json.web.results : [];\n  for (const r of res) urls.push(String(r.url || ''));\n}\n{\n  for (const u of urls) {\n    let m;\n    if ((m = u.match(/^https?:\\/\\/(?:job-)?boards(?:\\.eu)?\\.greenhouse\\.io\\/embed\\/job_app\\?(?:.*&)?for=([a-z0-9_-]+)/i)) || (m = u.match(/^https?:\\/\\/(?:job-)?boards(?:\\.eu)?\\.greenhouse\\.io\\/([a-z0-9_-]+)/i))) { if (m[1].toLowerCase() !== 'embed') slugs.set('gh|' + m[1].toLowerCase(), { ats: 'gh', slug: m[1] }); }\n    else if ((m = u.match(/^https?:\\/\\/jobs\\.(eu\\.)?lever\\.co\\/([a-z0-9_.-]+)/i))) slugs.set('lv|' + m[2].toLowerCase(), { ats: 'lv', slug: m[2], eu: !!m[1] });\n    else if ((m = u.match(/^https?:\\/\\/jobs\\.ashbyhq\\.com\\/([^\\/?#]+)/i))) slugs.set('ab|' + m[1].toLowerCase(), { ats: 'ab', slug: decodeURIComponent(m[1]) });\n  }\n}\nconst get = async (url) => { try { return await helpers.httpRequest({ method: 'GET', url, json: true, timeout: 20000 }); } catch (e) { return null; } };\nconst NAME = { gh: 'Greenhouse', lv: 'Lever', ab: 'Ashby' };\nfor (const s of [...slugs.values()].slice(0, 12)) {\n  let jobs = [];\n  if (s.ats === 'gh') {\n    const r = await get('https://boards-api.greenhouse.io/v1/boards/' + encodeURIComponent(s.slug) + '/jobs?content=true');\n    jobs = ((r && r.jobs) || []).map((j) => ({ id: j.id, title: j.title, loc: (j.location && j.location.name) || '', url: j.absolute_url, text: strip(unesc(j.content)), company: j.company_name || nice(s.slug) }));\n  } else if (s.ats === 'lv') {\n    const r = await get('https://api.' + (s.eu ? 'eu.' : '') + 'lever.co/v0/postings/' + encodeURIComponent(s.slug) + '?mode=json');\n    jobs = (Array.isArray(r) ? r : []).map((j) => ({ id: j.id, title: j.text, loc: [(j.categories && j.categories.location) || ''].concat((j.categories && j.categories.allLocations) || []).join(' / ') + ' ' + (j.country || ''), url: j.hostedUrl, text: strip(j.descriptionPlain || ''), company: nice(s.slug) }));\n  } else {\n    const r = await get('https://api.ashbyhq.com/posting-api/job-board/' + encodeURIComponent(s.slug));\n    jobs = ((r && r.jobs) || []).filter((j) => j.isListed !== false).map((j) => ({ id: j.id, title: j.title, loc: [j.location || ''].concat((j.secondaryLocations || []).map((x) => x.location || '')).join(' / ') + ' ' + ((j.address && j.address.postalAddress && j.address.postalAddress.addressCountry) || ''), url: j.jobUrl, text: strip(j.descriptionPlain || ''), company: nice(s.slug) }));\n  }\n  let kept = 0;\n  for (const j of jobs) {\n    const l = locFor(j.loc);\n    if (!l) continue;\n    const text = String(j.text || '').slice(0, 2500);\n    out.push({ json: { vacancy_id: s.ats + '-' + s.slug + '-' + j.id, company_name: strip(j.company), role: strip(j.title), city: strip(j.loc).slice(0, 80), country: l.country, country_code: l.country_code, job_text: text, job_url: String(j.url || ''), employer_website: '', job_source: 'ats', publisher: NAME[s.ats], market: cfg.market, email_contact: emailIn(text) } });\n    if (++kept >= 2) break;\n  }\n}\nreturn out;\n"
+      },
+      "name": "Fetch ATS Boards",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1120,
+        -208
+      ],
+      "id": "970c4b41-f814-51e2-bee3-988b2a440ea8"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Web search: Linkup first (free monthly credit), Tavily as backup. Same output as the old Brave node: { web: { results: [{ url, title, description }] } }, one item per input, same order.\nconst LINKUP_KEY = 'YOUR_LINKUP_KEY';\nconst TAVILY_KEY = 'YOUR_TAVILY_KEY';\nconst helpers = this.helpers;\n// n8n stops a Code step after 60 seconds: searches run 8 at a time inside a 48-second budget.\nconst T0 = Date.now();\nconst left = () => 48000 - (Date.now() - T0);\nconst qOf = (j) => j.company_name + ' ' + (j.city || '') + ' ' + (j.country || '') + ' contact email';\nconst linkup = async (q) => {\n  const r = await helpers.httpRequest({ method: 'POST', url: 'https://api.linkup.so/v1/search', headers: { Authorization: 'Bearer ' + LINKUP_KEY }, body: { q, depth: 'standard', outputType: 'searchResults' }, json: true, timeout: Math.max(1000, Math.min(15000, left() - 2000)) });\n  return ((r && r.results) || []).map((x) => ({ url: x.url, title: x.name || '', description: String(x.content || '').slice(0, 600) }));\n};\nconst tavily = async (q) => {\n  const r = await helpers.httpRequest({ method: 'POST', url: 'https://api.tavily.com/search', headers: { Authorization: 'Bearer ' + TAVILY_KEY }, body: { query: q, max_results: 10, search_depth: 'basic' }, json: true, timeout: Math.max(1000, Math.min(15000, left() - 2000)) });\n  return ((r && r.results) || []).map((x) => ({ url: x.url, title: x.title || '', description: String(x.content || '').slice(0, 600) }));\n};\nlet linkupDown = false;\nlet tavilyDown = false;\nconst items = $input.all();\nconst out = new Array(items.length);\nconst one = async (i) => {\n  const q = String(qOf(items[i].json) || '').trim();\n  let res = [];\n  let via = '';\n  if (q && left() > 6000) {\n    if (!linkupDown) { try { res = await linkup(q); via = 'linkup'; } catch (e) { if (left() > 6000) linkupDown = true; } }\n    if (!res.length && !tavilyDown && left() > 6000) { try { res = await tavily(q); via = 'tavily'; } catch (e) { if (left() > 6000) tavilyDown = true; } }\n  }\n  out[i] = { json: { query: q, via, web: { results: res } }, pairedItem: { item: i } };\n};\nlet k = 0;\nawait Promise.all(Array.from({ length: 8 }, async () => { while (k < items.length) { const i = k++; await one(i); } }));\nreturn out;\n"
+      },
+      "name": "Web Search",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1344,
+        160
+      ],
+      "id": "d59cbe7d-e2ae-5dfc-b829-133e7343d207"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Web search: Linkup first (free monthly credit), Tavily as backup. Same output as the old Brave node: { web: { results: [{ url, title, description }] } }, one item per input, same order.\nconst LINKUP_KEY = 'YOUR_LINKUP_KEY';\nconst TAVILY_KEY = 'YOUR_TAVILY_KEY';\nconst helpers = this.helpers;\nconst qOf = (j) => j.q;\nconst linkup = async (q) => {\n  const r = await helpers.httpRequest({ method: 'POST', url: 'https://api.linkup.so/v1/search', headers: { Authorization: 'Bearer ' + LINKUP_KEY }, body: { q, depth: 'standard', outputType: 'searchResults' }, json: true, timeout: 45000 });\n  return ((r && r.results) || []).map((x) => ({ url: x.url, title: x.name || '', description: String(x.content || '').slice(0, 600) }));\n};\nconst tavily = async (q) => {\n  const r = await helpers.httpRequest({ method: 'POST', url: 'https://api.tavily.com/search', headers: { Authorization: 'Bearer ' + TAVILY_KEY }, body: { query: q, max_results: 10, search_depth: 'basic' }, json: true, timeout: 45000 });\n  return ((r && r.results) || []).map((x) => ({ url: x.url, title: x.title || '', description: String(x.content || '').slice(0, 600) }));\n};\nlet linkupDown = false;\nlet tavilyDown = false;\nconst items = $input.all();\nconst out = [];\nfor (let i = 0; i < items.length; i++) {\n  const q = String(qOf(items[i].json) || '').trim();\n  let res = [];\n  let via = '';\n  if (q) {\n    if (!linkupDown) { try { res = await linkup(q); via = 'linkup'; } catch (e) { linkupDown = true; } }\n    if (!res.length && !tavilyDown) { try { res = await tavily(q); via = 'tavily'; } catch (e) { tavilyDown = true; } }\n  }\n  out.push({ json: { query: q, via, web: { results: res } }, pairedItem: { item: i } });\n}\nreturn out;\n"
+      },
+      "name": "ATS Search",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        896,
+        -208
+      ],
+      "id": "50234da9-e7ab-52be-9704-a39dc5f7a1e2"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Finds a phone number for every lead (company switchboard / HR line) for the sales team: the job ad text, then the company's own website (homepage, then contact pages).\n// n8n stops a Code step after 60 seconds, so leads are checked 8 at a time inside a 45-second budget.\nconst T0 = Date.now();\nconst left = () => 45000 - (Date.now() - T0);\n// --- phone helpers: a believable number for the lead's country (tel: links first, then \"Tel/Phone/Call ...\" text) ---\nconst DIAL = { US: '1', CA: '1', AE: '971', SA: '966', QA: '974', KW: '965', BH: '973', OM: '968', AU: '61', NZ: '64', IN: '91', SG: '65', MY: '60', ID: '62', TH: '66', VN: '84', PH: '63', GB: '44', IE: '353', SE: '46', NO: '47', DK: '45', FI: '358', DE: '49', AT: '43', CH: '41', NL: '31', BE: '32', LU: '352', FR: '33', IT: '39', ES: '34', PT: '351', PL: '48', CZ: '420' };\nconst CC_BY_NAME = { 'united states': 'US', usa: 'US', canada: 'CA', 'united arab emirates': 'AE', uae: 'AE', 'saudi arabia': 'SA', qatar: 'QA', kuwait: 'KW', bahrain: 'BH', oman: 'OM', australia: 'AU', 'new zealand': 'NZ', india: 'IN', singapore: 'SG', malaysia: 'MY', indonesia: 'ID', 'republic of indonesia': 'ID', thailand: 'TH', vietnam: 'VN', 'viet nam': 'VN', philippines: 'PH', 'united kingdom': 'GB', ireland: 'IE', sweden: 'SE', norway: 'NO', denmark: 'DK', finland: 'FI', germany: 'DE', austria: 'AT', switzerland: 'CH', netherlands: 'NL', belgium: 'BE', luxembourg: 'LU', france: 'FR', italy: 'IT', spain: 'ES', portugal: 'PT', poland: 'PL', 'czech republic': 'CZ' };\nconst ccOf = (code, country) => String(code || CC_BY_NAME[String(country || '').trim().toLowerCase()] || '').toUpperCase();\nconst validPhone = (raw, cc) => {\n  let s = String(raw || '').trim().replace(/^00/, '+').replace(/^tel:/i, '');\n  if (/\\b(19|20)\\d{2}[-\\/.]\\d{1,2}[-\\/.]\\d{1,2}\\b/.test(s)) return '';\n  const digits = s.replace(/\\D/g, '');\n  if (digits.length < 7 || digits.length > 15 || /^(\\d)\\1+$/.test(digits) || /^(0123456|1234567)/.test(digits)) return '';\n  const dial = DIAL[cc] || '';\n  if (s.startsWith('+')) { if (dial && !digits.startsWith(dial)) return ''; if (digits.length < 9) return ''; }\n  else if (cc === 'US' || cc === 'CA') { if (!(digits.length === 10 || (digits.length === 11 && digits[0] === '1'))) return ''; }\n  else if (digits.startsWith('0')) { if (digits.length < 8) return ''; }\n  else if (digits.length < 8) return '';\n  return s.replace(/\\s+/g, ' ').replace(/[\\s\\-.\\/]+$/, '');\n};\nconst PHONE_KEY = '(?:^|[^a-z])(?:tel(?:ephone)?|phone|ph|call(?: us)?|mob(?:ile)?|contact(?: no| number)?|landline|hotline|helpline|whatsapp)';\nconst PHONE_NUM = '(\\\\+?\\\\(?\\\\d[\\\\d\\\\s\\\\-().\\\\/]{6,20}\\\\d)';\nconst phonesFromTel = (html, cc) => [...String(html || '').matchAll(/href=[\"']tel:([^\"']+)[\"']/gi)].map((m) => { let v = m[1]; try { v = decodeURIComponent(v); } catch (e) {} return validPhone(v, cc); }).filter(Boolean);\nconst phonesFromText = (txt, cc) => {\n  const t = String(txt || '').replace(/<script[\\s\\S]*?<\\/script>|<style[\\s\\S]*?<\\/style>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/&nbsp;|&#160;/g, ' ').replace(/&#43;/g, '+');\n  const re = new RegExp(PHONE_KEY + '\\\\.?\\\\s*[:.\\\\-]?\\\\s*' + PHONE_NUM, 'gi');\n  return [...t.matchAll(re)].map((m) => validPhone(m[1], cc)).filter(Boolean);\n};\nconst phonesIn = (html, cc) => [...new Set(phonesFromTel(html, cc).concat(phonesFromText(html, cc)))];\n// --- end phone helpers ---\nconst FREE = /^(gmail|googlemail|outlook|hotmail|live|yahoo|icloud|me|mac|msn|aol|gmx|mail|yandex|proton|protonmail|zoho|rediffmail|ymail)\\./i;\nconst SKIP = /(linkedin|facebook|instagram|indeed|glassdoor|naukri|foundit|shine|bayt|gulftalent|naukrigulf|seek|jobstreet|jobsdb|mycareersfuture|jooble|monster|ziprecruiter|careerjet|wellfound|teamtailor|workday|myworkdayjobs|lever|greenhouse|smartrecruiters|workable|manatal|jobleads|powertofly)\\./i;\nconst hostOf = (u) => { const s = String(u || '').trim().toLowerCase(); if (!s) return ''; const h = s.replace(/^[a-z]+:\\/\\//, '').replace(/^www\\./, '').split(/[\\/?#:]/)[0]; return /^[a-z0-9.-]+\\.[a-z]{2,}$/.test(h) ? h : ''; };\nconst absUrl = (h, base) => { h = String(h || '').trim(); if (/^https?:\\/\\//i.test(h)) return h; if (/^\\/\\//.test(h)) return 'https:' + h; if (/^(mailto|tel|javascript):/i.test(h)) return ''; return base + '/' + h.replace(/^\\.?\\//, ''); };\nconst fetchText = async (url) => {\n  if (left() < 2500) return '';\n  try { const r = await this.helpers.httpRequest({ method: 'GET', url, timeout: Math.min(7000, left()), headers: { 'User-Agent': 'Mozilla/5.0 (compatible; OutreachBot/1.0; +https://your-domain.com)' } }); return typeof r === 'string' ? r : JSON.stringify(r || ''); } catch (e) { return ''; }\n};\nconst leads = $input.all().map((i) => ({ ...i.json }));\nconst one = async (l) => {\n  const cc = ccOf(l.country_code, l.country);\n  if (l.phone_contact) return;\n  const ad = phonesFromText(l.job_text || '', cc);\n  if (ad.length) { l.phone_contact = ad[0]; l.phone_source = 'job_ad'; return; }\n  let host = hostOf(l.employer_website);\n  if (!host || SKIP.test(host) || FREE.test(host)) { const e = String(l.email_contact || '').toLowerCase().split('@')[1] || ''; host = (e && !FREE.test(e) && !SKIP.test(e)) ? e : ''; }\n  if (!host) return;\n  const base = 'https://' + host;\n  const home = await fetchText(base);\n  let found = phonesIn(home, cc);\n  let where = base;\n  if (!found.length && home) {\n    const links = [...new Set([...home.matchAll(/href=[\"']([^\"'#]+)[\"']/gi)].map((m) => m[1]).filter((h) => /(contact|about|reach|get-in-touch|location|office)/i.test(h)))].slice(0, 2);\n    for (const h of links) { const u = absUrl(h, base); if (!u || hostOf(u).split('.').slice(-2).join('.') !== host.split('.').slice(-2).join('.')) continue; const t = await fetchText(u); found = phonesIn(t, cc); if (found.length) { where = u; break; } }\n  }\n  if (found.length) { l.phone_contact = found[0]; l.phone_source = 'website'; l.phone_found_at = where; }\n};\nlet k = 0;\nawait Promise.all(Array.from({ length: 8 }, async () => { while (k < leads.length) { const i = k++; try { await one(leads[i]); } catch (e) {} } }));\nreturn leads.map((l, i) => ({ json: l, pairedItem: { item: i } }));\n"
+      },
+      "name": "Find Phone Number",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2800,
+        208
+      ],
+      "id": "82a237eb-d973-5572-8dc3-ac21497963f2"
+    },
+    {
+      "parameters": {
+        "content": "## B2B hiring-signal outreach engine\n\nCalled by a parent workflow, once per market. Setup:\n1. Add credentials: Apollo (Header Auth `x-api-key`), Google Gemini, Groq, Microsoft Outlook.\n2. Paste your keys into **Fetch Vacancies** (Jooble, RapidAPI JSearch), **Web Search** and **ATS Search** (Linkup, Tavily), or better, move them into credentials.\n3. Create the `lead_list` and `suppression_list` Data Tables and replace `YOUR_*_TABLE_ID`.\n4. Edit the `<<EDIT ME>>` blocks in the **Draft Email** system prompt with your own product facts.\n5. Run with `dry_run: true` first. Nothing is sent or saved in a dry run.",
+        "height": 420,
+        "width": 520,
+        "color": 5
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -688
+      ],
+      "id": "04a70387-33b8-56e6-aedf-7747fc89c920",
+      "name": "Setup"
+    }
+  ],
+  "connections": {
+    "Market Input": {
+      "main": [
+        [
+          {
+            "node": "Load Past Leads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load Past Leads": {
+      "main": [
+        [
+          {
+            "node": "Load Unsubscribed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load Unsubscribed": {
+      "main": [
+        [
+          {
+            "node": "Fetch Vacancies",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pick New Leads": {
+      "main": [
+        [
+          {
+            "node": "Has Ad Email?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Ad Email?": {
+      "main": [
+        [
+          {
+            "node": "Collect Leads",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Web Search",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find Email Online": {
+      "main": [
+        [
+          {
+            "node": "Still No Email?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Still No Email?": {
+      "main": [
+        [
+          {
+            "node": "Apollo Find HR Contact",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Collect Leads",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Apollo Find HR Contact": {
+      "main": [
+        [
+          {
+            "node": "Apollo Reveal Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Apollo Reveal Email": {
+      "main": [
+        [
+          {
+            "node": "Apply Apollo Contact",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Apply Apollo Contact": {
+      "main": [
+        [
+          {
+            "node": "Collect Leads",
+            "type": "main",
+            "index": 2
+          }
+        ]
+      ]
+    },
+    "Apply Caps": {
+      "main": [
+        [
+          {
+            "node": "Draft Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Draft Email": {
+      "main": [
+        [
+          {
+            "node": "Collect Drafts",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Groq Fallback Draft",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Collect Drafts": {
+      "main": [
+        [
+          {
+            "node": "Parse Draft",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Groq Fallback Draft": {
+      "main": [
+        [
+          {
+            "node": "Collect Drafts",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Groq Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Groq Fallback Draft",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Draft": {
+      "main": [
+        [
+          {
+            "node": "Build Lead",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Lead": {
+      "main": [
+        [
+          {
+            "node": "Live Run?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Live Run?": {
+      "main": [
+        [
+          {
+            "node": "Save to Lead List",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Join",
+            "type": "main",
+            "index": 2
+          }
+        ]
+      ]
+    },
+    "Save to Lead List": {
+      "main": [
+        [
+          {
+            "node": "Has Email?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Email?": {
+      "main": [
+        [
+          {
+            "node": "Has CC?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Join",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Send Outlook Email": {
+      "main": [
+        [
+          {
+            "node": "Join",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Join": {
+      "main": [
+        [
+          {
+            "node": "Build Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Report": {
+      "main": [
+        [
+          {
+            "node": "Load All Leads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load All Leads": {
+      "main": [
+        [
+          {
+            "node": "Build Excel Rows",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Excel Rows": {
+      "main": [
+        [
+          {
+            "node": "Convert to Excel",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has CC?": {
+      "main": [
+        [
+          {
+            "node": "Send Outlook Email",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send Outlook Email (no CC)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Outlook Email (no CC)": {
+      "main": [
+        [
+          {
+            "node": "Join",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Convert to Excel": {
+      "main": [
+        [
+          {
+            "node": "Report CC?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Report CC?": {
+      "main": [
+        [
+          {
+            "node": "Send Report",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send Report (no CC)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Vacancies": {
+      "main": [
+        [
+          {
+            "node": "Build ATS Query",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch ATS Boards": {
+      "main": [
+        [
+          {
+            "node": "Pick New Leads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Web Search": {
+      "main": [
+        [
+          {
+            "node": "Find Email Online",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build ATS Query": {
+      "main": [
+        [
+          {
+            "node": "ATS Search",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "ATS Search": {
+      "main": [
+        [
+          {
+            "node": "Fetch ATS Boards",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Collect Leads": {
+      "main": [
+        [
+          {
+            "node": "Find Phone Number",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find Phone Number": {
+      "main": [
+        [
+          {
+            "node": "Apply Caps",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "nodeGroups": []
+}

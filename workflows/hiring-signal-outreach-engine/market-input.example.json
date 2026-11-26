@@ -1,0 +1,45 @@
+{
+  "market": "sg",
+  "market_label": "Singapore",
+  "timezone": "Asia/Singapore",
+  "start_date": "2026-12-01",
+  "dry_run": true,
+
+  "keywords": ["accountant", "software engineer", "sales executive", "operations manager"],
+  "keywords_per_run": 2,
+  "jooble_locations": [
+    { "location": "Singapore", "country": "Singapore", "country_code": "SG", "sub": "sg" }
+  ],
+  "locations_per_run": 1,
+  "jsearch": [
+    { "query": "jobs in Singapore", "country": "Singapore", "country_code": "SG" }
+  ],
+  "mcf": true,
+  "allow_apollo": true,
+
+  "price_by_country": { "SG": "S$26/month", "*": "$19/month" },
+
+  "product_name": "Your Product",
+  "company_url": "https://your-domain.com",
+  "signup_url": "https://your-domain.com/sign-up",
+  "meeting_url": "https://your-booking-link",
+  "video_url": "https://your-demo-video",
+  "enterprise_video_url": "https://your-enterprise-demo-video",
+  "contact_email": "partnerships@your-domain.com",
+  "sender_name": "Your Name",
+  "sender_title": "Your Title",
+
+  "template_points": [
+    "Point 1 of how your product handles this role",
+    "Point 2",
+    "Point 3",
+    "Point 4",
+    "Point 5",
+    "Point 6"
+  ],
+  "template_cost_line": "One sentence on cost, using only claims you have approved.",
+
+  "email_cc": "",
+  "report_to": "you@your-domain.com",
+  "report_cc": ""
+}
