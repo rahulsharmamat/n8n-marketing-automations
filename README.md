@@ -2,7 +2,7 @@
 
 Production n8n workflows for marketing operations: AI content pipelines, automated video generation and multi-platform publishing. Each workflow is importable JSON with credentials removed, an architecture diagram, setup steps and the reasoning behind the design.
 
-Built by [Rahul Sharma](https://github.com/RjRahulSharma01), founder of [Instant Production](https://instantproduction.in) and co-founder & CMO of [Hireonix AI](https://hireonixai.com).
+Built by [Rahul Sharma](https://github.com/rahulsharmamat), founder of [Instant Production](https://instantproduction.in) and co-founder & CMO of [Hireonix AI](https://hireonixai.com).
 
 ## Workflows
 
